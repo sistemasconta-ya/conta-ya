@@ -28,7 +28,7 @@ export default function ProfessionalOnboardingForm() {
             </div>
 
             <p className="text-slate-400 text-sm mb-6">
-                Completa tus datos profesionales para verificar tu matrícula y comenzar a recibir consultas.
+                Completa tus datos profesionales para verificar tu matrícula y registrar la cuenta donde recibirás tus pagos.
             </p>
 
             {state.error && (
@@ -79,38 +79,91 @@ export default function ProfessionalOnboardingForm() {
                     </div>
                 </div>
 
+                <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Documento / DNI profesional
+                    </label>
+                    <input
+                        type="text"
+                        name="documentId"
+                        required
+                        placeholder="Ej: 38123456"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                </div>
+
+                <div className="border-t border-slate-800 pt-4">
+                    <h2 className="text-sm font-semibold text-slate-100">Datos para recibir pagos</h2>
+                    <p className="mt-1 text-xs text-slate-400">
+                        Estos datos son privados y solo se usan para gestionar tus liquidaciones. La tarifa de las consultas la define Conta YA!.
+                    </p>
+                </div>
+
+                <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Titular de la cuenta
+                    </label>
+                    <input
+                        type="text"
+                        name="bankAccountHolder"
+                        required
+                        autoComplete="name"
+                        placeholder="Nombre y apellido del titular"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                            Documento / DNI
+                            CBU o CVU
                         </label>
                         <input
                             type="text"
-                            name="documentId"
+                            name="bankAccountCbu"
                             required
-                            placeholder="Ej: 38123456"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            maxLength={25}
+                            placeholder="22 dígitos"
                             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
                         />
                     </div>
 
                     <div>
                         <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                            Arancel por Consulta (ARS) <span className="text-slate-500 font-normal">(Opcional)</span>
+                            Alias <span className="text-slate-500 font-normal">(Opcional)</span>
                         </label>
                         <input
-                            type="number"
-                            name="hourlyRate"
-                            step="any"
-                            placeholder="Ej: 15000"
+                            type="text"
+                            name="bankAccountAlias"
+                            autoComplete="off"
+                            maxLength={50}
+                            placeholder="Ej: nombre.apellido"
                             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
                         />
                     </div>
                 </div>
 
+                <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        CUIT o CUIL del titular <span className="text-slate-500 font-normal">(Opcional)</span>
+                    </label>
+                    <input
+                        type="text"
+                        name="bankAccountTaxId"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={13}
+                        placeholder="11 dígitos"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                </div>
+
                 <div className="p-4 bg-slate-950/50 rounded-xl border border-slate-800/80 flex items-start gap-3 mt-2">
                     <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                     <p className="text-xs text-slate-400 leading-relaxed">
-                        Tu solicitud quedará guardada y tu perfil pasará automáticamente al rol <span className="text-emerald-400 font-semibold">Profesional</span>.
+                        Tu solicitud quedará guardada para revisión. Tu perfil pasará al rol <span className="text-emerald-400 font-semibold">Profesional</span> y la verificación de matrícula seguirá pendiente de aprobación.
                     </p>
                 </div>
 

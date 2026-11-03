@@ -19,25 +19,51 @@ export async function completeProfessionalOnboarding(
         return { error: 'Usuario no autenticado' }
     }
 
-    const specialty = formData.get('specialty') as string
-    const licenseNumber = formData.get('licenseNumber') as string
-    const collegeName = formData.get('collegeName') as string
-    const documentId = formData.get('documentId') as string
-    const hourlyRateStr = formData.get('hourlyRate') as string
+    const getFormString = (name: string) => {
+        const value = formData.get(name)
+        return typeof value === 'string' ? value.trim() : ''
+    }
 
-    // 1. Validamos solo los campos estrictamente obligatorios
-    if (!specialty || !licenseNumber || !collegeName || !documentId) {
+    const specialty = getFormString('specialty')
+    const licenseNumber = getFormString('licenseNumber')
+    const collegeName = getFormString('collegeName')
+    const documentId = getFormString('documentId')
+    const bankAccountHolder = getFormString('bankAccountHolder')
+    const bankAccountCbu = getFormString('bankAccountCbu').replace(/[\s-]/g, '')
+    const bankAccountAlias = getFormString('bankAccountAlias') || null
+    const bankAccountTaxIdInput = getFormString('bankAccountTaxId').replace(/[\s-]/g, '')
+    const bankAccountTaxId = bankAccountTaxIdInput
+        ? bankAccountTaxIdInput
+        : null
+
+    if (
+        !specialty ||
+        !licenseNumber ||
+        !collegeName ||
+        !documentId ||
+        !bankAccountHolder ||
+        !bankAccountCbu
+    ) {
         return { error: 'Todos los campos obligatorios deben ser completados' }
     }
 
-    // 2. Manejo opcional del arancel
-    let hourlyRate = 0
-    if (hourlyRateStr && hourlyRateStr.trim() !== '') {
-        const parsedRate = parseFloat(hourlyRateStr)
-        if (isNaN(parsedRate) || parsedRate < 0) {
-            return { error: 'El precio por consulta debe ser un número válido' }
-        }
-        hourlyRate = parsedRate
+    if (!/^\d{22}$/.test(bankAccountCbu)) {
+        return { error: 'El CBU/CVU debe tener exactamente 22 dígitos' }
+    }
+
+    if (bankAccountTaxId && !/^\d{11}$/.test(bankAccountTaxId)) {
+        return { error: 'El CUIT/CUIL debe tener exactamente 11 dígitos' }
+    }
+
+    if (
+        specialty.length > 120 ||
+        licenseNumber.length > 100 ||
+        collegeName.length > 160 ||
+        documentId.length > 50 ||
+        bankAccountHolder.length > 120 ||
+        (bankAccountAlias && bankAccountAlias.length > 50)
+    ) {
+        return { error: 'Uno o más campos superan el largo permitido' }
     }
 
     try {
@@ -49,34 +75,40 @@ export async function completeProfessionalOnboarding(
             return { error: 'No se encontró el perfil de usuario' }
         }
 
-        // 3. Guardar DNI y actualizar el Rol a PROFESSIONAL en Profile
-        await prisma.profile.update({
-            where: { id: profile.id },
-            data: {
-                role: 'PROFESSIONAL',
-                documentId: documentId,
-            },
-        })
-
-        // 4. Upsert en ProfessionalProfile
-        await prisma.professionalProfile.upsert({
-            where: { profileId: profile.id },
-            update: {
-                specialty,
-                licenseNumber,
-                collegeName,
-                documentId,
-                hourlyRate,
-            },
-            create: {
-                profileId: profile.id,
-                specialty,
-                licenseNumber,
-                collegeName,
-                documentId,
-                hourlyRate,
-            },
-        })
+        await prisma.$transaction([
+            prisma.profile.update({
+                where: { id: profile.id },
+                data: {
+                    role: 'PROFESSIONAL',
+                    documentId,
+                },
+            }),
+            prisma.professionalProfile.upsert({
+                where: { profileId: profile.id },
+                update: {
+                    specialty,
+                    licenseNumber,
+                    collegeName,
+                    documentId,
+                    bankAccountHolder,
+                    bankAccountCbu,
+                    bankAccountAlias,
+                    bankAccountTaxId,
+                },
+                create: {
+                    profileId: profile.id,
+                    specialty,
+                    licenseNumber,
+                    collegeName,
+                    documentId,
+                    hourlyRate: 0,
+                    bankAccountHolder,
+                    bankAccountCbu,
+                    bankAccountAlias,
+                    bankAccountTaxId,
+                },
+            }),
+        ])
 
         revalidatePath('/dashboard')
         revalidatePath('/profile')

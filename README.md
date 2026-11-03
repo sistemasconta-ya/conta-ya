@@ -20,6 +20,20 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Videollamadas
+
+Las consultas usan LiveKit Cloud. Crea un proyecto y configura estas variables en `.env` y en el proveedor de despliegue:
+
+```env
+LIVEKIT_URL="wss://<tu-proyecto>.livekit.cloud"
+LIVEKIT_API_KEY="<api-key>"
+LIVEKIT_API_SECRET="<api-secret>"
+```
+
+La API emite tokens de corta duración solo para el paciente y el profesional asignados a una consulta aceptada o en curso. No expongas `LIVEKIT_API_SECRET` al navegador ni lo subas al repositorio. La cámara y el micrófono requieren permisos del navegador y HTTPS en producción.
+
+Los profesionales registran de forma privada los datos de su cuenta para recibir pagos. La tarifa no se configura desde el onboarding ni desde la edición del perfil; la define Conta YA!.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

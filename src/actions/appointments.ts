@@ -2,6 +2,7 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
+import { createLiveKitRoomServiceClient, getLiveKitRoomName } from '@/lib/livekit'
 import { revalidatePath } from 'next/cache'
 
 export interface AppointmentActionState {
@@ -32,6 +33,10 @@ export async function createAppointment(
         // Las reservas con profesional elegido quedan pendientes de pago.
         let verifiedProfessionalId: string | null = null
         if (targetProfessionalId) {
+            if (targetProfessionalId === patientProfile.id) {
+                return { error: 'No puedes reservar una consulta contigo mismo' }
+            }
+
             const proProfile = await prisma.profile.findUnique({
                 where: { id: targetProfessionalId },
                 include: { professionalProfile: true },
@@ -40,7 +45,8 @@ export async function createAppointment(
             if (
                 !proProfile ||
                 proProfile.role !== 'PROFESSIONAL' ||
-                !proProfile.professionalProfile
+                !proProfile.professionalProfile ||
+                proProfile.professionalProfile.verificationStatus !== 'APPROVED'
             ) {
                 return { error: 'El profesional seleccionado ya no está disponible' }
             }
@@ -88,10 +94,15 @@ export async function acceptAppointment(
     try {
         const professionalProfile = await prisma.profile.findUnique({
             where: { clerkId: userId },
+            include: { professionalProfile: true },
         })
 
-        if (!professionalProfile) {
-            return { error: 'Perfil no encontrado' }
+        if (
+            !professionalProfile ||
+            professionalProfile.role !== 'PROFESSIONAL' ||
+            professionalProfile.professionalProfile?.verificationStatus !== 'APPROVED'
+        ) {
+            return { error: 'Solo un profesional verificado puede aceptar consultas' }
         }
 
         const appointment = await prisma.appointment.findUnique({
@@ -102,21 +113,40 @@ export async function acceptAppointment(
             return { error: 'Cita no encontrada' }
         }
 
+        if (appointment.patientId === professionalProfile.id) {
+            return { error: 'No puedes aceptar tu propia consulta' }
+        }
+
         if (appointment.status !== 'SEARCHING') {
             return { error: 'La cita todavía no está disponible para ser aceptada' }
         }
 
+        if (appointment.professionalId && appointment.professionalId !== professionalProfile.id) {
+            return { error: 'La cita está asignada a otro profesional' }
+        }
+
         const roomUrl = appointment.roomUrl || `/call/${appointment.id}`
 
-        await prisma.appointment.update({
-            where: { id: appointmentId },
+        const result = await prisma.appointment.updateMany({
+            where: {
+                id: appointmentId,
+                patientId: { not: professionalProfile.id },
+                status: 'SEARCHING',
+                OR: [
+                    { professionalId: null },
+                    { professionalId: professionalProfile.id },
+                ],
+            },
             data: {
                 professionalId: professionalProfile.id,
                 status: 'ACCEPTED',
-                startedAt: new Date(),
                 roomUrl,
             },
         })
+
+        if (result.count === 0) {
+            return { error: 'La cita ya no está disponible para ser aceptada' }
+        }
 
         revalidatePath('/dashboard')
         revalidatePath('/appointments')
@@ -138,22 +168,65 @@ export async function startAppointmentSession(
     }
 
     try {
-        const appointment = await prisma.appointment.findUnique({
-            where: { id: appointmentId },
-            select: { status: true },
+        const profile = await prisma.profile.findUnique({
+            where: { clerkId: userId },
+            select: { id: true },
         })
 
-        if (!appointment || appointment.status !== 'ACCEPTED') {
+        if (!profile) {
+            return { error: 'Perfil no encontrado' }
+        }
+
+        const appointment = await prisma.appointment.findUnique({
+            where: { id: appointmentId },
+            select: { patientId: true, professionalId: true, status: true },
+        })
+
+        if (!appointment) {
+            return { error: 'Cita no encontrada' }
+        }
+
+        if (appointment.patientId !== profile.id && appointment.professionalId !== profile.id) {
+            return { error: 'No tienes permiso para iniciar esta sesión' }
+        }
+
+        if (appointment.patientId === appointment.professionalId) {
+            return { error: 'Una persona no puede participar en ambos lados de la consulta' }
+        }
+
+        if (appointment.status === 'IN_PROGRESS') {
+            return { success: true, appointmentId }
+        }
+
+        if (appointment.status !== 'ACCEPTED') {
             return { error: 'La cita debe estar aceptada antes de iniciar la sesión' }
         }
 
-        await prisma.appointment.update({
-            where: { id: appointmentId },
+        const result = await prisma.appointment.updateMany({
+            where: {
+                id: appointmentId,
+                status: 'ACCEPTED',
+                OR: [
+                    { patientId: profile.id },
+                    { professionalId: profile.id },
+                ],
+            },
             data: {
                 status: 'IN_PROGRESS',
                 startedAt: new Date(),
             },
         })
+
+        if (result.count === 0) {
+            const currentAppointment = await prisma.appointment.findUnique({
+                where: { id: appointmentId },
+                select: { status: true },
+            })
+
+            if (currentAppointment?.status !== 'IN_PROGRESS') {
+                return { error: 'La cita ya no está disponible para iniciar' }
+            }
+        }
 
         revalidatePath('/dashboard')
         revalidatePath('/appointments')
@@ -176,13 +249,61 @@ export async function completeAppointment(
     }
 
     try {
-        await prisma.appointment.update({
+        const profile = await prisma.profile.findUnique({
+            where: { clerkId: userId },
+            select: { id: true },
+        })
+
+        if (!profile) {
+            return { error: 'Perfil no encontrado' }
+        }
+
+        const appointment = await prisma.appointment.findUnique({
             where: { id: appointmentId },
+            select: { patientId: true, professionalId: true, status: true },
+        })
+
+        if (!appointment) {
+            return { error: 'Cita no encontrada' }
+        }
+
+        if (appointment.patientId === appointment.professionalId) {
+            return { error: 'Una persona no puede participar en ambos lados de la consulta' }
+        }
+
+        if (appointment.status !== 'IN_PROGRESS') {
+            return { error: 'Solo se puede finalizar una sesión en curso' }
+        }
+
+        const result = await prisma.appointment.updateMany({
+            where: {
+                id: appointmentId,
+                status: 'IN_PROGRESS',
+                OR: [
+                    { patientId: profile.id },
+                    { professionalId: profile.id },
+                ],
+            },
             data: {
                 status: 'COMPLETED',
                 endedAt: new Date(),
             },
         })
+
+        if (result.count === 0) {
+            return { error: 'No tienes permiso para finalizar esta cita o ya fue finalizada' }
+        }
+
+        try {
+            const roomService = createLiveKitRoomServiceClient()
+            if (roomService) {
+                await roomService.deleteRoom(getLiveKitRoomName(appointmentId))
+            } else {
+                console.error('La cita finalizó, pero faltan credenciales para cerrar la sala LiveKit')
+            }
+        } catch (error) {
+            console.error('La cita finalizó, pero no se pudo cerrar la sala LiveKit:', error)
+        }
 
         revalidatePath('/dashboard')
         revalidatePath('/appointments')
@@ -204,13 +325,49 @@ export async function cancelAppointment(
     }
 
     try {
-        await prisma.appointment.update({
-            where: { id: appointmentId },
+        const profile = await prisma.profile.findUnique({
+            where: { clerkId: userId },
+            select: { id: true },
+        })
+
+        if (!profile) {
+            return { error: 'Perfil no encontrado' }
+        }
+
+        const appointment = await prisma.appointment.findFirst({
+            where: {
+                id: appointmentId,
+                status: { in: ['PENDING_PAYMENT', 'SEARCHING', 'ACCEPTED'] },
+                OR: [
+                    { patientId: profile.id },
+                    { professionalId: profile.id },
+                ],
+            },
+            select: { id: true },
+        })
+
+        if (!appointment) {
+            return { error: 'No tienes permiso para cancelar esta cita o ya no se puede cancelar' }
+        }
+
+        const result = await prisma.appointment.updateMany({
+            where: {
+                id: appointmentId,
+                status: { in: ['PENDING_PAYMENT', 'SEARCHING', 'ACCEPTED'] },
+                OR: [
+                    { patientId: profile.id },
+                    { professionalId: profile.id },
+                ],
+            },
             data: {
                 status: 'CANCELLED',
                 endedAt: new Date(),
             },
         })
+
+        if (result.count === 0) {
+            return { error: 'La cita ya no se puede cancelar' }
+        }
 
         revalidatePath('/dashboard')
         revalidatePath('/appointments')

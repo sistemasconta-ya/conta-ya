@@ -49,11 +49,18 @@ export default async function CallPage({
         redirect('/appointments')
     }
 
+    if (appointment.status !== 'ACCEPTED' && appointment.status !== 'IN_PROGRESS') {
+        redirect('/appointments')
+    }
+
     // Verificar si el usuario tiene permiso para unirse a esta sesión
     const isPatient = appointment.patientId === profile.id
-    const isProfessional = appointment.professionalId === profile.id || profile.role === 'PROFESSIONAL'
+    const isProfessional = appointment.professionalId === profile.id
 
-    if (!isPatient && !isProfessional && profile.role !== 'ADMIN') {
+    if (
+        appointment.patientId === appointment.professionalId ||
+        (!isPatient && !isProfessional)
+    ) {
         return (
             <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center">
                 <h1 className="text-xl font-bold text-slate-800 mb-2">Acceso No Autorizado</h1>

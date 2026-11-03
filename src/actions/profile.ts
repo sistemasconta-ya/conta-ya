@@ -32,8 +32,15 @@ export async function updateProfile(
     const licenseNumber = formData.get('licenseNumber') as string
     const collegeName = formData.get('collegeName') as string
     const proDocumentId = (formData.get('proDocumentId') as string) || documentId
-    const hourlyRateStr = formData.get('hourlyRate') as string
     const bio = formData.get('bio') as string
+    const getFormString = (name: string) => {
+        const value = formData.get(name)
+        return typeof value === 'string' ? value.trim() : ''
+    }
+    const bankAccountHolderInput = getFormString('bankAccountHolder')
+    const bankAccountCbuInput = getFormString('bankAccountCbu').replace(/[\s-]/g, '')
+    const bankAccountAliasInput = getFormString('bankAccountAlias')
+    const bankAccountTaxId = getFormString('bankAccountTaxId').replace(/[\s-]/g, '')
 
     if (!phone || !documentId || !gender || !birthdayStr) {
         return { error: 'DNI, teléfono, género y fecha de nacimiento son obligatorios' }
@@ -56,7 +63,34 @@ export async function updateProfile(
         }
 
         // 1. Actualizar datos base del perfil
-        const updatedProfile = await prisma.profile.update({
+        const hasProData = specialty || licenseNumber || collegeName || existingProfile.role === 'PROFESSIONAL'
+        const hasBankData = Boolean(
+            bankAccountHolderInput ||
+            bankAccountCbuInput ||
+            bankAccountAliasInput ||
+            bankAccountTaxId
+        )
+
+        if (hasProData && hasBankData && (!bankAccountHolderInput || !bankAccountCbuInput)) {
+            return { error: 'Para registrar la cuenta bancaria debes indicar titular y CBU/CVU' }
+        }
+
+        if (hasProData && bankAccountCbuInput && !/^\d{22}$/.test(bankAccountCbuInput)) {
+            return { error: 'El CBU/CVU debe tener exactamente 22 dígitos' }
+        }
+
+        if (hasProData && bankAccountTaxId && !/^\d{11}$/.test(bankAccountTaxId)) {
+            return { error: 'El CUIT/CUIL debe tener exactamente 11 dígitos' }
+        }
+
+        if (
+            hasProData &&
+            (bankAccountHolderInput.length > 120 || bankAccountAliasInput.length > 50)
+        ) {
+            return { error: 'Los datos bancarios superan el largo permitido' }
+        }
+
+        await prisma.profile.update({
             where: { id: existingProfile.id },
             data: {
                 fullName: fullName && fullName.trim() !== '' ? fullName.trim() : existingProfile.fullName,
@@ -69,19 +103,7 @@ export async function updateProfile(
         })
 
         // 2. Si el usuario es PROFESIONAL o envió datos profesionales, actualizamos/hacemos upsert en ProfessionalProfile
-        const hasProData = specialty || licenseNumber || collegeName || existingProfile.role === 'PROFESSIONAL'
-
         if (hasProData) {
-            let hourlyRate = 0
-            if (hourlyRateStr && hourlyRateStr.trim() !== '') {
-                const parsedRate = parseFloat(hourlyRateStr)
-                if (!isNaN(parsedRate) && parsedRate >= 0) {
-                    hourlyRate = parsedRate
-                }
-            } else if (existingProfile.professionalProfile?.hourlyRate) {
-                hourlyRate = Number(existingProfile.professionalProfile.hourlyRate)
-            }
-
             const currentLicense = licenseNumber || existingProfile.professionalProfile?.licenseNumber || ''
             const currentCollege = collegeName || existingProfile.professionalProfile?.collegeName || ''
             const currentSpecialty = specialty || existingProfile.professionalProfile?.specialty || ''
@@ -94,8 +116,15 @@ export async function updateProfile(
                         licenseNumber: currentLicense,
                         collegeName: currentCollege,
                         documentId: proDocumentId || documentId,
-                        hourlyRate,
                         bio: bio || null,
+                        ...(hasBankData
+                            ? {
+                                  bankAccountHolder: bankAccountHolderInput,
+                                  bankAccountCbu: bankAccountCbuInput,
+                                  bankAccountAlias: bankAccountAliasInput || null,
+                                  bankAccountTaxId: bankAccountTaxId || null,
+                              }
+                            : {}),
                     },
                     create: {
                         profileId: existingProfile.id,
@@ -103,8 +132,12 @@ export async function updateProfile(
                         licenseNumber: currentLicense,
                         collegeName: currentCollege,
                         documentId: proDocumentId || documentId,
-                        hourlyRate,
+                        hourlyRate: 0,
                         bio: bio || null,
+                        bankAccountHolder: bankAccountHolderInput || null,
+                        bankAccountCbu: bankAccountCbuInput || null,
+                        bankAccountAlias: bankAccountAliasInput || null,
+                        bankAccountTaxId: bankAccountTaxId || null,
                     },
                 })
             }

@@ -92,6 +92,12 @@ model ProfessionalProfile {
   bio        String?
   hourlyRate Decimal @db.Decimal(10, 2)
 
+  // Datos privados para liquidar pagos a profesionales
+  bankAccountHolder String?
+  bankAccountCbu    String?
+  bankAccountAlias  String?
+  bankAccountTaxId  String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

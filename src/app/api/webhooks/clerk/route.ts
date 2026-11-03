@@ -41,14 +41,13 @@ export async function POST(req: Request) {
     const eventType = evt.type
 
     if (eventType === 'user.created' || eventType === 'user.updated') {
-        const { id, email_addresses, first_name, last_name, unsafe_metadata } = evt.data
+        const { id, email_addresses, first_name, last_name } = evt.data
         const primaryEmail = email_addresses?.[0]?.email_address
 
         if (!primaryEmail) {
             return new NextResponse('No primary email found', { status: 400 })
         }
 
-        const role = (unsafe_metadata?.role as 'PATIENT' | 'PROFESSIONAL' | 'ADMIN') || 'PATIENT'
         const fullName = `${first_name || ''} ${last_name || ''}`.trim() || 'Usuario'
 
         await prisma.profile.upsert({
@@ -61,7 +60,7 @@ export async function POST(req: Request) {
                 clerkId: id,
                 email: primaryEmail,
                 fullName,
-                role,
+                role: 'PATIENT',
             },
         })
     }

@@ -49,9 +49,7 @@ export default async function ProfilePage() {
         professionalProfile: profile.professionalProfile
             ? {
                   ...profile.professionalProfile,
-                  hourlyRate: profile.professionalProfile.hourlyRate
-                      ? Number(profile.professionalProfile.hourlyRate)
-                      : null,
+                  hourlyRate: Number(profile.professionalProfile.hourlyRate),
               }
             : null,
     }

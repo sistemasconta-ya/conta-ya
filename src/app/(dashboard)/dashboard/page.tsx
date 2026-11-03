@@ -99,26 +99,28 @@ export default async function DashboardPage() {
             orderBy: { createdAt: 'desc' },
         })
     } else if (profile.role === 'PROFESSIONAL') {
-        // Solicitudes entrantes buscando profesional o asignadas a este profesional
-        professionalPendingAppointments = await prisma.appointment.findMany({
-            where: {
-                OR: [
-                    { professionalId: profile.id, status: 'SEARCHING' },
-                    { professionalId: null, status: 'SEARCHING' },
-                ],
-            },
-            include: {
-                patient: {
-                    select: {
-                        id: true,
-                        fullName: true,
-                        email: true,
-                        phone: true,
+        if (profile.professionalProfile?.verificationStatus === 'APPROVED') {
+            // Only verified professionals can review unassigned patient requests.
+            professionalPendingAppointments = await prisma.appointment.findMany({
+                where: {
+                    OR: [
+                        { professionalId: profile.id, status: 'SEARCHING' },
+                        { professionalId: null, status: 'SEARCHING' },
+                    ],
+                },
+                include: {
+                    patient: {
+                        select: {
+                            id: true,
+                            fullName: true,
+                            email: true,
+                            phone: true,
+                        },
                     },
                 },
-            },
-            orderBy: { createdAt: 'desc' },
-        })
+                orderBy: { createdAt: 'desc' },
+            })
+        }
 
         // Consultas aceptadas o en curso
         professionalActiveAppointments = await prisma.appointment.findMany({
@@ -306,9 +308,9 @@ export default async function DashboardPage() {
                                 <div>
                                     <span className="text-slate-500 block">Arancel (30m)</span>
                                     <strong className="text-slate-800 text-sm">
-                                        {profile.professionalProfile.hourlyRate
+                                        {Number(profile.professionalProfile.hourlyRate) > 0
                                             ? formatCurrency(Number(profile.professionalProfile.hourlyRate))
-                                            : 'No definido'}
+                                            : 'A definir por Conta YA!'}
                                     </strong>
                                 </div>
                             </div>

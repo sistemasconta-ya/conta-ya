@@ -16,9 +16,9 @@ import {
     Stethoscope,
     Building2,
     Award,
-    DollarSign,
     FileText,
     CheckCircle2,
+    Landmark,
 } from 'lucide-react'
 import Link from 'next/link'
 
@@ -40,7 +40,10 @@ interface EditProfileFormProps {
             collegeName: string
             specialty: string
             documentId: string
-            hourlyRate: number | null
+            bankAccountHolder: string | null
+            bankAccountCbu: string | null
+            bankAccountAlias: string | null
+            bankAccountTaxId: string | null
             bio: string | null
             verificationStatus: 'PENDING' | 'APPROVED' | 'REJECTED'
         } | null
@@ -306,26 +309,6 @@ export default function EditProfileForm({ profile }: EditProfileFormProps) {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                                        <DollarSign className="w-3.5 h-3.5 text-emerald-900" />
-                                        Arancel por Consulta (ARS) <span className="text-slate-400 font-normal">(Opcional)</span>
-                                    </label>
-                                    <input
-                                        type="number"
-                                        name="hourlyRate"
-                                        step="any"
-                                        defaultValue={
-                                            profile.professionalProfile?.hourlyRate !== undefined &&
-                                            profile.professionalProfile?.hourlyRate !== null
-                                                ? Number(profile.professionalProfile.hourlyRate)
-                                                : ''
-                                        }
-                                        placeholder="Ej: 15000"
-                                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-900 focus:ring-1 focus:ring-emerald-900 transition-all"
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
                                         <CreditCard className="w-3.5 h-3.5 text-emerald-900" />
                                         DNI / CUIT Profesional
                                     </label>
@@ -337,6 +320,80 @@ export default function EditProfileForm({ profile }: EditProfileFormProps) {
                                         className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-900 focus:ring-1 focus:ring-emerald-900 transition-all"
                                     />
                                 </div>
+                            </div>
+
+                            <div className="border-t border-slate-200 pt-4">
+                                <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
+                                    <Landmark className="h-4 w-4 text-emerald-900" />
+                                    Datos privados para recibir pagos
+                                </h3>
+                                <p className="mt-1 text-xs text-slate-500">
+                                    Solo se usan para gestionar tus liquidaciones. La tarifa de las consultas la define Conta YA!.
+                                </p>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Titular de la cuenta
+                                </label>
+                                <input
+                                    type="text"
+                                    name="bankAccountHolder"
+                                    autoComplete="name"
+                                    maxLength={120}
+                                    defaultValue={profile.professionalProfile?.bankAccountHolder || ''}
+                                    placeholder="Nombre y apellido del titular"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-900 focus:ring-1 focus:ring-emerald-900 transition-all"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        CBU o CVU
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="bankAccountCbu"
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        maxLength={25}
+                                        defaultValue={profile.professionalProfile?.bankAccountCbu || ''}
+                                        placeholder="22 dígitos"
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-900 focus:ring-1 focus:ring-emerald-900 transition-all"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Alias <span className="text-slate-400 font-normal">(Opcional)</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        name="bankAccountAlias"
+                                        autoComplete="off"
+                                        maxLength={50}
+                                        defaultValue={profile.professionalProfile?.bankAccountAlias || ''}
+                                        placeholder="Ej: nombre.apellido"
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-900 focus:ring-1 focus:ring-emerald-900 transition-all"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    CUIT o CUIL del titular <span className="text-slate-400 font-normal">(Opcional)</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    name="bankAccountTaxId"
+                                    inputMode="numeric"
+                                    autoComplete="off"
+                                    maxLength={13}
+                                    defaultValue={profile.professionalProfile?.bankAccountTaxId || ''}
+                                    placeholder="11 dígitos"
+                                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-900 focus:ring-1 focus:ring-emerald-900 transition-all"
+                                />
                             </div>
 
                             <div>

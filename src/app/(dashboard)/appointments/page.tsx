@@ -12,6 +12,11 @@ export default async function AppointmentsPage() {
 
     const profile = await prisma.profile.findUnique({
         where: { clerkId: userId },
+        include: {
+            professionalProfile: {
+                select: { verificationStatus: true },
+            },
+        },
     })
 
     if (!profile) {
@@ -26,7 +31,9 @@ export default async function AppointmentsPage() {
             ? {
                   OR: [
                       { professionalId: profile.id },
-                      { status: 'SEARCHING' },
+                      ...(profile.professionalProfile?.verificationStatus === 'APPROVED'
+                          ? [{ status: 'SEARCHING' as const }]
+                          : []),
                   ],
               }
             : {
@@ -61,6 +68,21 @@ export default async function AppointmentsPage() {
         },
     })
 
+    const appointmentItems = appointments.map((appointment) => ({
+        ...appointment,
+        professional: appointment.professional
+            ? {
+                  ...appointment.professional,
+                  professionalProfile: appointment.professional.professionalProfile
+                      ? {
+                            ...appointment.professional.professionalProfile,
+                            hourlyRate: Number(appointment.professional.professionalProfile.hourlyRate),
+                        }
+                      : null,
+              }
+            : null,
+    }))
+
     return (
         <main className="p-4 sm:p-8 md:p-12 max-w-5xl mx-auto space-y-6 bg-slate-50 text-slate-900 font-sans">
             <div className="border-b border-slate-200 pb-4">
@@ -75,7 +97,7 @@ export default async function AppointmentsPage() {
             </div>
 
             <AppointmentsClient
-                appointments={appointments as any}
+                appointments={appointmentItems}
                 isProfessional={isProfessional}
             />
         </main>
