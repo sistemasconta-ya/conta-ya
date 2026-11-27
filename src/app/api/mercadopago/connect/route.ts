@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
+import { getMercadoPagoConfig, getMercadoPagoRedirectUri } from '@/lib/mercadopago'
 
 export async function GET(request: Request) {
     const { userId } = await auth()
@@ -18,15 +19,14 @@ export async function GET(request: Request) {
         redirect('/profile?mp_error=not_a_professional')
     }
 
-    const clientId = process.env.MERCADOPAGO_CLIENT_ID || process.env.MERCADOPAGO_APP_ID
+    const { clientId } = getMercadoPagoConfig()
 
     if (!clientId) {
-        console.warn('MERCADOPAGO_CLIENT_ID o MERCADOPAGO_APP_ID no está configurado en el servidor')
+        console.warn('MERCADOPAGO_CLIENT_ID / MP_CLIENT_ID no está configurado en el servidor')
         redirect('/profile?mp_error=missing_config')
     }
 
-    const url = new URL(request.url)
-    const redirectUri = `${url.origin}/api/mercadopago/callback`
+    const redirectUri = getMercadoPagoRedirectUri(request.url)
 
     const statePayload = {
         userId,

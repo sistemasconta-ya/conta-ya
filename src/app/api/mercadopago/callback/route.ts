@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { getMercadoPagoConfig, getMercadoPagoRedirectUri } from '@/lib/mercadopago'
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
@@ -28,15 +29,14 @@ export async function GET(request: Request) {
         return NextResponse.redirect(new URL('/profile?mp_error=invalid_state', request.url))
     }
 
-    const clientId = process.env.MERCADOPAGO_CLIENT_ID || process.env.MERCADOPAGO_APP_ID
-    const clientSecret = process.env.MERCADOPAGO_CLIENT_SECRET
+    const { clientId, clientSecret } = getMercadoPagoConfig()
 
     if (!clientId || !clientSecret) {
-        console.error('Faltan credenciales de Mercado Pago en variables de entorno')
+        console.error('Faltan credenciales de Mercado Pago (CLIENT_ID / CLIENT_SECRET) en variables de entorno')
         return NextResponse.redirect(new URL('/profile?mp_error=missing_config', request.url))
     }
 
-    const redirectUri = `${new URL(request.url).origin}/api/mercadopago/callback`
+    const redirectUri = getMercadoPagoRedirectUri(request.url)
 
     try {
         const tokenResponse = await fetch('https://api.mercadopago.com/oauth/token', {
