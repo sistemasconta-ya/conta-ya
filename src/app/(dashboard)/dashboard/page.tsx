@@ -14,7 +14,11 @@ import {
     Video,
     Inbox,
 } from 'lucide-react'
-import { ProfessionalPendingRequests, ActiveSessionsList } from './dashboard-actions-client'
+import {
+    ProfessionalPendingRequests,
+    ActiveSessionsList,
+    ProfessionalAvailabilityToggle,
+} from './dashboard-actions-client'
 import ProfessionalCategoryIcon from '@/components/shared/ProfessionalCategoryIcon'
 import { PROFESSIONAL_CATEGORIES } from '@/components/shared/professional-categories'
 import { formatCurrency } from '@/lib/utils'
@@ -257,6 +261,12 @@ export default async function DashboardPage() {
             {/* VISTA PROFESIONAL */}
             {profile.role === 'PROFESSIONAL' && profile.professionalProfile && (
                 <div className="space-y-6">
+                    {/* Control de Disponibilidad en Tiempo Real (Uber-style) */}
+                    <ProfessionalAvailabilityToggle
+                        initialIsOnline={profile.professionalProfile.isOnline}
+                        isMpConnected={Boolean(profile.professionalProfile.mpAccessToken)}
+                    />
+
                     {/* Sesiones Activas / En Vivo del Profesional */}
                     <ActiveSessionsList
                         sessions={professionalActiveAppointments}

@@ -64,28 +64,19 @@ export async function updateProfile(
 
         // 1. Actualizar datos base del perfil
         const hasProData = specialty || licenseNumber || collegeName || existingProfile.role === 'PROFESSIONAL'
-        const hasBankData = Boolean(
-            bankAccountHolderInput ||
-            bankAccountCbuInput ||
-            bankAccountAliasInput ||
-            bankAccountTaxId
-        )
-
-        if (hasProData && hasBankData && (!bankAccountHolderInput || !bankAccountCbuInput)) {
-            return { error: 'Para registrar la cuenta bancaria debes indicar titular y CBU/CVU' }
-        }
 
         if (hasProData && bankAccountCbuInput && !/^\d{22}$/.test(bankAccountCbuInput)) {
-            return { error: 'El CBU/CVU debe tener exactamente 22 dígitos' }
+            return { error: 'El CBU/CVU de respaldo debe tener exactamente 22 dígitos' }
         }
 
         if (hasProData && bankAccountTaxId && !/^\d{11}$/.test(bankAccountTaxId)) {
-            return { error: 'El CUIT/CUIL debe tener exactamente 11 dígitos' }
+            return { error: 'El CUIT/CUIL de respaldo debe tener exactamente 11 dígitos' }
         }
 
         if (
             hasProData &&
-            (bankAccountHolderInput.length > 120 || bankAccountAliasInput.length > 50)
+            ((bankAccountHolderInput && bankAccountHolderInput.length > 120) ||
+                (bankAccountAliasInput && bankAccountAliasInput.length > 50))
         ) {
             return { error: 'Los datos bancarios superan el largo permitido' }
         }
@@ -117,14 +108,10 @@ export async function updateProfile(
                         collegeName: currentCollege,
                         documentId: proDocumentId || documentId,
                         bio: bio || null,
-                        ...(hasBankData
-                            ? {
-                                  bankAccountHolder: bankAccountHolderInput,
-                                  bankAccountCbu: bankAccountCbuInput,
-                                  bankAccountAlias: bankAccountAliasInput || null,
-                                  bankAccountTaxId: bankAccountTaxId || null,
-                              }
-                            : {}),
+                        bankAccountHolder: bankAccountHolderInput || null,
+                        bankAccountCbu: bankAccountCbuInput || null,
+                        bankAccountAlias: bankAccountAliasInput || null,
+                        bankAccountTaxId: bankAccountTaxId || null,
                     },
                     create: {
                         profileId: existingProfile.id,
@@ -150,5 +137,60 @@ export async function updateProfile(
     } catch (error) {
         console.error('Error al actualizar perfil:', error)
         return { error: 'Ocurrió un error al guardar los cambios en la base de datos' }
+    }
+}
+
+export interface ToggleAvailabilityResult {
+    success?: boolean
+    error?: string
+    requiresMpConnect?: boolean
+    isOnline?: boolean
+}
+
+export async function toggleProfessionalAvailability(
+    targetState?: boolean
+): Promise<ToggleAvailabilityResult> {
+    const { userId } = await auth()
+
+    if (!userId) {
+        return { error: 'Usuario no autenticado' }
+    }
+
+    try {
+        const profile = await prisma.profile.findUnique({
+            where: { clerkId: userId },
+            include: { professionalProfile: true },
+        })
+
+        if (!profile || profile.role !== 'PROFESSIONAL' || !profile.professionalProfile) {
+            return { error: 'Perfil profesional no encontrado' }
+        }
+
+        const nextState = typeof targetState === 'boolean'
+            ? targetState
+            : !profile.professionalProfile.isOnline
+
+        // REGLA: Si activa disponibilidad en tiempo real, mpAccessToken es obligatorio
+        if (nextState && !profile.professionalProfile.mpAccessToken) {
+            return {
+                error: 'Para conectarte en línea debes vincular tu cuenta de Mercado Pago.',
+                requiresMpConnect: true,
+                isOnline: false,
+            }
+        }
+
+        const updated = await prisma.professionalProfile.update({
+            where: { profileId: profile.id },
+            data: { isOnline: nextState },
+        })
+
+        revalidatePath('/dashboard')
+        revalidatePath('/professionals')
+        revalidatePath('/profile')
+
+        return { success: true, isOnline: updated.isOnline }
+    } catch (error) {
+        console.error('Error al actualizar disponibilidad:', error)
+        return { error: 'No se pudo cambiar el estado de disponibilidad' }
     }
 }

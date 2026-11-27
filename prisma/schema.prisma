@@ -98,6 +98,12 @@ model ProfessionalProfile {
   bankAccountAlias  String?
   bankAccountTaxId  String?
 
+  // Vinculación Mercado Pago Marketplace (OAuth)
+  mpUserId         String?
+  mpAccessToken    String?
+  mpRefreshToken   String?
+  mpTokenExpiresAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

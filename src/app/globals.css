@@ -159,6 +159,42 @@ body {
   background-size: cover;
 }
 
+/* Banners y tarjetas de Mercado Pago con alto contraste */
+.mp-connect-banner {
+  background-color: #f0f9ff;
+  border: 2px solid #009ee3;
+  color: #0c4a6e;
+}
+
+.mp-connect-banner .mp-title {
+  color: #082f49;
+  font-weight: 800;
+}
+
+.mp-connect-banner .mp-description {
+  color: #075985;
+}
+
+.mp-connect-banner .mp-icon-box {
+  background-color: #009ee3;
+  color: #ffffff;
+}
+
+.mp-alert-box {
+  background-color: #fffbeb;
+  border: 2px solid #f59e0b;
+  color: #78350f;
+}
+
+.mp-alert-box .mp-alert-title {
+  color: #78350f;
+  font-weight: 800;
+}
+
+.mp-alert-box .mp-alert-desc {
+  color: #92400e;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
@@ -334,6 +370,56 @@ body {
   .payment-submit-button {
     background-color: #047857;
     opacity: 1;
+  }
+
+  /* Alto contraste para alertas amber y rose en Dark Mode */
+  [class*="text-amber-950"],
+  [class*="text-amber-900"],
+  [class*="text-amber-800"],
+  [class*="text-amber-700"] {
+    color: #fde68a !important;
+  }
+
+  [class*="text-rose-950"],
+  [class*="text-rose-900"],
+  [class*="text-rose-800"],
+  [class*="text-rose-700"] {
+    color: #fecdd3 !important;
+  }
+
+  .mp-connect-banner {
+    background-color: #071e2e !important;
+    background-image: none !important;
+    border-color: #009ee3 !important;
+    color: #f0f9ff !important;
+  }
+
+  .mp-connect-banner .mp-title {
+    color: #ffffff !important;
+  }
+
+  .mp-connect-banner .mp-description {
+    color: #bae6fd !important;
+  }
+
+  .mp-connect-banner .mp-icon-box {
+    background-color: #009ee3 !important;
+    color: #ffffff !important;
+  }
+
+  .mp-alert-box {
+    background-color: #2b1d07 !important;
+    background-image: none !important;
+    border-color: #f59e0b !important;
+    color: #fef3c7 !important;
+  }
+
+  .mp-alert-box .mp-alert-title {
+    color: #fef3c7 !important;
+  }
+
+  .mp-alert-box .mp-alert-desc {
+    color: #fde68a !important;
   }
 }
 

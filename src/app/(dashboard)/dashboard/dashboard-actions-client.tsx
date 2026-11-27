@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { acceptAppointment } from '@/actions/appointments'
-import { CheckCircle2, Loader2, Video, Clock, Calendar, User } from 'lucide-react'
+import { toggleProfessionalAvailability } from '@/actions/profile'
+import { CheckCircle2, Loader2, Video, Clock, Calendar, User, Power, AlertTriangle, ExternalLink } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 
 interface PendingAppointmentProps {
@@ -147,6 +148,146 @@ export function ActiveSessionsList({ sessions, isProfessional }: ActiveSessionsP
                     )
                 })}
             </div>
+        </div>
+    )
+}
+
+interface ProfessionalAvailabilityToggleProps {
+    initialIsOnline: boolean
+    isMpConnected: boolean
+}
+
+export function ProfessionalAvailabilityToggle({
+    initialIsOnline,
+    isMpConnected,
+}: ProfessionalAvailabilityToggleProps) {
+    const router = useRouter()
+    const [isOnline, setIsOnline] = useState(initialIsOnline)
+    const [loading, setLoading] = useState(false)
+    const [errorMsg, setErrorMsg] = useState<string | null>(null)
+    const [showMpAlert, setShowMpAlert] = useState(false)
+
+    const handleToggle = async () => {
+        setErrorMsg(null)
+
+        // Si está apagado y quiere conectarse:
+        if (!isOnline && !isMpConnected) {
+            setShowMpAlert(true)
+            return
+        }
+
+        setLoading(true)
+        try {
+            const res = await toggleProfessionalAvailability(!isOnline)
+            if (res.error) {
+                setErrorMsg(res.error)
+                if (res.requiresMpConnect) {
+                    setShowMpAlert(true)
+                }
+            } else if (typeof res.isOnline === 'boolean') {
+                setIsOnline(res.isOnline)
+                setShowMpAlert(false)
+                router.refresh()
+            }
+        } catch (err) {
+            console.error('Error toggling availability:', err)
+            setErrorMsg('No se pudo actualizar la disponibilidad')
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    return (
+        <div className="bg-white border border-slate-200/80 shadow-sm p-5 rounded-3xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                    <div
+                        className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-colors shrink-0 ${
+                            isOnline
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-400'
+                        }`}
+                    >
+                        <Power className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <h3 className="font-bold text-slate-900 text-base">
+                                {isOnline ? 'Disponibilidad En Línea' : 'Disponibilidad Pausada'}
+                            </h3>
+                            <span
+                                className={`inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                                    isOnline
+                                        ? 'bg-emerald-100 text-emerald-900'
+                                        : 'bg-slate-100 text-slate-600'
+                                }`}
+                            >
+                                <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                        isOnline ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'
+                                    }`}
+                                />
+                                {isOnline ? 'Visible en el mapa' : 'Desconectado'}
+                            </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                            {isOnline
+                                ? 'Los pacientes pueden encontrarte y solicitarte consultas inmediatas.'
+                                : 'No recibirás nuevas solicitudes de consultas hasta que te conectes.'}
+                        </p>
+                    </div>
+                </div>
+
+                <button
+                    type="button"
+                    onClick={handleToggle}
+                    disabled={loading}
+                    className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition-all shadow-sm cursor-pointer disabled:opacity-50 shrink-0 ${
+                        isOnline
+                            ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                            : 'bg-emerald-900 hover:bg-emerald-950 text-white'
+                    }`}
+                >
+                    {loading ? (
+                        <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Actualizando...
+                        </>
+                    ) : isOnline ? (
+                        'Ponerse en Pausa'
+                    ) : (
+                        'Conectarse En Línea'
+                    )}
+                </button>
+            </div>
+
+            {/* Alerta si falta vincular Mercado Pago */}
+            {showMpAlert && (
+                <div className="mp-alert-box p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in duration-200 shadow-sm">
+                    <div className="flex items-start gap-3">
+                        <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                            <p className="mp-alert-title text-sm font-extrabold">
+                                Mercado Pago requerido para estar en línea
+                            </p>
+                            <p className="mp-alert-desc text-xs font-semibold leading-relaxed">
+                                Para recibir tus honorarios (70% automático por consulta) y poder recibir pacientes, debés vincular tu cuenta de Mercado Pago.
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href="/profile"
+                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#009EE3] hover:bg-[#008ED0] text-white font-extrabold text-xs shadow-md shadow-[#009EE3]/25 transition-colors shrink-0"
+                    >
+                        Vincular en mi Perfil
+                    </Link>
+                </div>
+            )}
+
+            {errorMsg && !showMpAlert && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                    {errorMsg}
+                </div>
+            )}
         </div>
     )
 }
