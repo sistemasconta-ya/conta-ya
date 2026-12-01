@@ -5,25 +5,23 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
+    AlertCircle,
     ArrowLeft,
     Check,
-    Clipboard,
-    Clock3,
     CreditCard,
+    ExternalLink,
     Info,
-    Landmark,
+    Loader2,
+    ShieldCheck,
     UserRound,
 } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
 
-interface PaymentDetails {
-    alias: string | null
-    cbu: string | null
-    holder: string | null
-}
-
 interface BookingPaymentClientProps {
+    appointmentId: string
     durationMinutes: number
+    mpStatus: string | null
+    isMpReady: boolean
     professional: {
         fullName: string
         avatarUrl: string | null
@@ -31,29 +29,58 @@ interface BookingPaymentClientProps {
         hourlyRate: number
         isOnline: boolean
     }
-    paymentDetails: PaymentDetails | null
 }
 
 export default function BookingPaymentClient({
+    appointmentId,
     durationMinutes,
+    mpStatus,
+    isMpReady,
     professional,
-    paymentDetails,
 }: BookingPaymentClientProps) {
     const router = useRouter()
-    const [copiedField, setCopiedField] = useState<string | null>(null)
-    const [copyError, setCopyError] = useState<string | null>(null)
-    const alias = paymentDetails?.alias
-    const cbu = paymentDetails?.cbu
+    const [isCreatingPreference, setIsCreatingPreference] = useState(false)
+    const [checkoutError, setCheckoutError] = useState<string | null>(
+        mpStatus === 'failure'
+            ? 'El pago en Mercado Pago no se completó o fue rechazado. Podés volver a intentarlo.'
+            : null
+    )
 
-    const copyPaymentDetail = async (field: string, value: string) => {
+    const handlePayWithMercadoPago = async () => {
+        if (!isMpReady || isCreatingPreference) return
+
+        setIsCreatingPreference(true)
+        setCheckoutError(null)
+
         try {
-            await navigator.clipboard.writeText(value)
-            setCopiedField(field)
-            setCopyError(null)
-            window.setTimeout(() => setCopiedField(null), 2000)
+            const response = await fetch('/api/checkout/create-preference', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ appointmentId }),
+            })
+
+            const data = await response.json().catch(() => ({}))
+
+            if (!response.ok) {
+                setCheckoutError(
+                    data.error || 'No se pudo iniciar el pago con Mercado Pago. Intentalo nuevamente.'
+                )
+                setIsCreatingPreference(false)
+                return
+            }
+
+            const redirectUrl = data.initPoint || data.sandboxInitPoint
+            if (!redirectUrl) {
+                setCheckoutError('No se recibió el enlace de pago de Mercado Pago.')
+                setIsCreatingPreference(false)
+                return
+            }
+
+            window.location.href = redirectUrl
         } catch (error) {
-            console.error('No se pudo copiar el dato de transferencia:', error)
-            setCopyError('No se pudo copiar el dato. Seleccionalo y copialo manualmente.')
+            console.error('Error al iniciar Checkout Pro:', error)
+            setCheckoutError('Error de conexión al iniciar el pago. Intentalo nuevamente.')
+            setIsCreatingPreference(false)
         }
     }
 
@@ -84,22 +111,14 @@ export default function BookingPaymentClient({
                                 {professional.specialty}
                             </h2>
                             <p className="mt-1 text-xs text-slate-500">
-                                Sesión de {durationMinutes} minutos
+                                Sesión virtual de {durationMinutes} minutos
                             </p>
                         </div>
                         <div className="shrink-0 text-right">
-                            {professional.hourlyRate > 0 ? (
-                                <>
-                                    <p className="text-sm font-bold text-emerald-800 sm:text-base">
-                                        {formatCurrency(professional.hourlyRate)}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500">por sesión</p>
-                                </>
-                            ) : (
-                                <p className="max-w-24 text-xs font-semibold text-slate-600">
-                                    Precio a confirmar
-                                </p>
-                            )}
+                            <p className="text-base font-extrabold text-emerald-800 sm:text-lg">
+                                {formatCurrency(professional.hourlyRate)}
+                            </p>
+                            <p className="text-[11px] text-slate-500">tarifa por sesión</p>
                         </div>
                     </div>
                 </section>
@@ -135,93 +154,71 @@ export default function BookingPaymentClient({
 
                 <section className="mb-4 rounded-3xl border border-slate-100 bg-white p-4 shadow-sm sm:p-5">
                     <h2 className="mb-3 text-sm font-bold">Método de pago</h2>
-                    <div className="flex items-center gap-3 rounded-2xl border-2 border-emerald-700 bg-white px-3 py-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-800">
-                            <Landmark className="h-5 w-5" aria-hidden="true" />
+                    <div className="flex items-center gap-3 rounded-2xl border-2 border-[#009EE3] bg-sky-50/40 px-3.5 py-3.5">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#009EE3] text-white">
+                            <CreditCard className="h-5 w-5" aria-hidden="true" />
                         </span>
                         <div className="min-w-0 flex-1">
-                            <p className="text-sm font-semibold">Transferencia bancaria</p>
-                            <p className="text-xs text-slate-500">Datos de cobro de Conta YA!</p>
+                            <p className="text-sm font-bold text-slate-900">Mercado Pago</p>
+                            <p className="text-xs text-slate-600">
+                                Tarjetas de crédito/débito, dinero en cuenta o transferencia
+                            </p>
                         </div>
-                        {paymentDetails && (
-                            <Check className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
+                        {isMpReady && (
+                            <Check className="h-5 w-5 shrink-0 text-[#009EE3]" aria-hidden="true" />
                         )}
                     </div>
 
-                    {paymentDetails ? (
-                        <div className="payment-account-details mt-3 space-y-2 rounded-2xl bg-slate-50 p-3.5">
-                            <h3 className="text-xs font-semibold text-slate-800">Datos de la cuenta</h3>
-                            {alias && (
-                                <PaymentDetail
-                                    label="Alias"
-                                    value={alias}
-                                    copied={copiedField === 'alias'}
-                                    onCopy={() => copyPaymentDetail('alias', alias)}
-                                />
-                            )}
-                            {cbu && (
-                                <PaymentDetail
-                                    label="CBU"
-                                    value={cbu}
-                                    copied={copiedField === 'cbu'}
-                                    onCopy={() => copyPaymentDetail('cbu', cbu)}
-                                />
-                            )}
-                            {paymentDetails.holder && (
-                                <div className="flex items-start gap-3 text-xs">
-                                    <span className="w-14 shrink-0 text-slate-500">Titular</span>
-                                    <span className="font-medium text-slate-800">{paymentDetails.holder}</span>
-                                </div>
-                            )}
-                        </div>
-                    ) : (
+                    {!isMpReady && (
                         <div className="payment-warning mt-3 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-950">
                             <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                             <p>
-                                Los datos bancarios aún no están configurados. No realices una transferencia
-                                hasta que Conta YA! publique los datos oficiales de pago.
+                                Este profesional todavía no completó la vinculación de su cuenta de Mercado Pago.
+                                Por favor, elegí otro profesional disponible en la lista.
                             </p>
                         </div>
                     )}
-                    {copyError && (
-                        <p role="alert" className="mt-2 text-xs text-rose-700">
-                            {copyError}
-                        </p>
-                    )}
                 </section>
 
+                {checkoutError && (
+                    <div
+                        role="alert"
+                        className="mb-4 flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs leading-relaxed text-rose-800"
+                    >
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{checkoutError}</span>
+                    </div>
+                )}
+
                 <div className="mb-4 flex items-start gap-2.5 rounded-2xl bg-sky-50 p-3.5 text-xs leading-relaxed text-slate-700">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" />
-                    La solicitud está pendiente de pago. La conexión no se iniciará hasta que el pago sea
-                    acreditado.
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-800" aria-hidden="true" />
+                    Una vez acreditado el pago en Mercado Pago, tu consulta queda confirmada para que el
+                    profesional inicie la videollamada de {durationMinutes} minutos.
                 </div>
 
                 <button
                     type="button"
-                    disabled
-                    className="payment-submit-button flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-emerald-700 px-4 py-3.5 text-sm font-bold text-white opacity-60"
+                    onClick={handlePayWithMercadoPago}
+                    disabled={!isMpReady || isCreatingPreference}
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#009EE3] px-5 py-3.5 text-sm font-extrabold text-white shadow-md shadow-[#009EE3]/25 transition hover:bg-[#008ED0] disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                    {paymentDetails ? (
+                    {isCreatingPreference ? (
                         <>
-                            <Clock3 className="h-4 w-4" aria-hidden="true" />
-                            Confirmación de pago no disponible
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            Redirigiendo a Mercado Pago...
+                        </>
+                    ) : isMpReady ? (
+                        <>
+                            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                            Pagar {formatCurrency(professional.hourlyRate)} con Mercado Pago
                         </>
                     ) : (
                         <>
                             <CreditCard className="h-4 w-4" aria-hidden="true" />
-                            Datos de pago no configurados
+                            Profesional sin Mercado Pago vinculado
                         </>
                     )}
                 </button>
-
-                <div className="mt-5 flex items-start justify-center gap-2 px-4 text-center text-xs leading-relaxed text-slate-500">
-                    <Clock3 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>
-                        {paymentDetails
-                            ? 'La verificación automática de pagos todavía no está habilitada. Tu reserva permanece pendiente.'
-                            : 'Configura los datos oficiales de pago para que el paciente pueda continuar con la reserva.'}
-                    </span>
-                </div>
 
                 <Link
                     href="/professionals"
@@ -231,36 +228,5 @@ export default function BookingPaymentClient({
                 </Link>
             </div>
         </main>
-    )
-}
-
-function PaymentDetail({
-    label,
-    value,
-    copied,
-    onCopy,
-}: {
-    label: string
-    value: string
-    copied: boolean
-    onCopy: () => void
-}) {
-    return (
-        <div className="flex items-center gap-3 text-xs">
-            <span className="w-14 shrink-0 text-slate-500">{label}</span>
-            <span className="min-w-0 flex-1 break-all font-medium text-slate-800">{value}</span>
-            <button
-                type="button"
-                onClick={onCopy}
-                aria-label={copied ? `${label} copiado` : `Copiar ${label}`}
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-emerald-800"
-            >
-                {copied ? (
-                    <Check className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                    <Clipboard className="h-4 w-4" aria-hidden="true" />
-                )}
-            </button>
-        </div>
     )
 }

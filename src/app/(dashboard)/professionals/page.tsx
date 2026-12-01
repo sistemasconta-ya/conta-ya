@@ -1,5 +1,6 @@
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
+import { resolveSessionPrice } from '@/lib/pricing'
 import ProfessionalsMapView from './map-view'
 
 export const dynamic = 'force-dynamic'
@@ -49,7 +50,7 @@ export default async function ProfessionalsPage() {
             specialty: pro.specialty,
             licenseNumber: pro.licenseNumber,
             collegeName: pro.collegeName,
-            hourlyRate: pro.hourlyRate ? Number(pro.hourlyRate) : 0,
+            hourlyRate: resolveSessionPrice(pro.hourlyRate),
             isOnline: pro.isOnline,
             type,
             lat: -27.7833 + latOffset,

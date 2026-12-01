@@ -2,6 +2,7 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
+import { DEFAULT_SESSION_PRICE_ARS } from '@/lib/pricing'
 import { revalidatePath } from 'next/cache'
 
 export interface ProfileActionState {
@@ -119,7 +120,7 @@ export async function updateProfile(
                         licenseNumber: currentLicense,
                         collegeName: currentCollege,
                         documentId: proDocumentId || documentId,
-                        hourlyRate: 0,
+                        hourlyRate: DEFAULT_SESSION_PRICE_ARS,
                         bio: bio || null,
                         bankAccountHolder: bankAccountHolderInput || null,
                         bankAccountCbu: bankAccountCbuInput || null,

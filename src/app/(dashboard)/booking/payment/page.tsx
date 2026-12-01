@@ -1,10 +1,14 @@
 import { auth } from '@clerk/nextjs/server'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
+import { resolveSessionPrice } from '@/lib/pricing'
 import BookingPaymentClient from './payment-client'
 
 interface BookingPaymentPageProps {
-    searchParams: Promise<{ appointmentId?: string | string[] }>
+    searchParams: Promise<{
+        appointmentId?: string | string[]
+        mp_status?: string | string[]
+    }>
 }
 
 export default async function BookingPaymentPage({
@@ -16,10 +20,11 @@ export default async function BookingPaymentPage({
         redirect('/sign-in')
     }
 
-    const { appointmentId: appointmentIdParam } = await searchParams
+    const { appointmentId: appointmentIdParam, mp_status: mpStatusParam } = await searchParams
     const appointmentId = Array.isArray(appointmentIdParam)
         ? appointmentIdParam[0]
         : appointmentIdParam
+    const mpStatus = Array.isArray(mpStatusParam) ? mpStatusParam[0] : mpStatusParam
 
     if (!appointmentId) {
         redirect('/professionals')
@@ -38,7 +43,6 @@ export default async function BookingPaymentPage({
         where: {
             id: appointmentId,
             patientId: patient.id,
-            status: 'PENDING_PAYMENT',
             professionalId: { not: null },
         },
         include: {
@@ -52,6 +56,7 @@ export default async function BookingPaymentPage({
                             specialty: true,
                             hourlyRate: true,
                             isOnline: true,
+                            mpAccessToken: true,
                         },
                     },
                 },
@@ -59,35 +64,40 @@ export default async function BookingPaymentPage({
         },
     })
 
-    const professional = appointment?.professional
-    const professionalDetails = professional?.professionalProfile
-
-    if (!appointment || !professional || !professionalDetails) {
+    if (!appointment) {
         redirect('/professionals')
     }
 
-    const transferAlias = process.env.CONTA_Y_TRANSFER_ALIAS
-    const transferCbu = process.env.CONTA_Y_TRANSFER_CBU
-    const transferHolder = process.env.CONTA_Y_TRANSFER_HOLDER
-    const paymentDetails = transferAlias || transferCbu || transferHolder
-        ? {
-              alias: transferAlias ?? null,
-              cbu: transferCbu ?? null,
-              holder: transferHolder ?? null,
-          }
-        : null
+    if (appointment.status !== 'PENDING_PAYMENT') {
+        if (['SEARCHING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(appointment.status)) {
+            redirect(`/appointments?mp_status=success&appointmentId=${appointment.id}`)
+        }
+        redirect('/professionals')
+    }
+
+    const professional = appointment.professional
+    const professionalDetails = professional?.professionalProfile
+
+    if (!professional || !professionalDetails) {
+        redirect('/professionals')
+    }
+
+    const sessionPrice = resolveSessionPrice(professionalDetails.hourlyRate)
+    const isMpReady = Boolean(professionalDetails.mpAccessToken)
 
     return (
         <BookingPaymentClient
+            appointmentId={appointment.id}
             durationMinutes={appointment.durationMinutes}
+            mpStatus={mpStatus ?? null}
+            isMpReady={isMpReady}
             professional={{
                 fullName: professional.fullName,
                 avatarUrl: professional.avatarUrl,
                 specialty: professionalDetails.specialty,
-                hourlyRate: Number(professionalDetails.hourlyRate),
+                hourlyRate: sessionPrice,
                 isOnline: professionalDetails.isOnline,
             }}
-            paymentDetails={paymentDetails}
         />
     )
 }

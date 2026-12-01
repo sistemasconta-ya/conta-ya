@@ -1,3 +1,6 @@
+import { prisma } from '@/lib/prisma'
+import { calculateMarketplaceSplit, resolveSessionPrice } from '@/lib/pricing'
+
 /**
  * Utilidad unificada para credenciales y configuración de Mercado Pago Marketplace.
  * Soporta de forma transparente los prefijos MERCADOPAGO_* y MP_*,
@@ -68,4 +71,341 @@ export function getMercadoPagoRedirectUri(requestUrl?: string): string {
     }
 
     return `${appUrl}/api/mercadopago/callback`
+}
+
+/**
+ * Determina la URL base para redirecciones del navegador (back_urls).
+ * Respeta localhost en desarrollo local y usa appUrl en producción.
+ */
+export function getEffectiveBrowserUrl(requestUrl?: string): string {
+    const { appUrl } = getMercadoPagoConfig()
+
+    if (requestUrl) {
+        try {
+            const url = new URL(requestUrl)
+            if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+                return url.origin
+            }
+        } catch {
+            // fallback a appUrl
+        }
+    }
+
+    return appUrl
+}
+
+interface RefreshableMpProfile {
+    id: string
+    mpAccessToken: string | null
+    mpRefreshToken: string | null
+    mpTokenExpiresAt: Date | null
+}
+
+/**
+ * Devuelve un mpAccessToken válido para el profesional.
+ * Si el token está vencido (o vence dentro de las próximas 24 horas) y existe mpRefreshToken,
+ * lo renueva vía OAuth y actualiza Prisma.
+ */
+export async function ensureValidProfessionalMpToken(
+    proProfile: RefreshableMpProfile
+): Promise<string | null> {
+    if (!proProfile.mpAccessToken) return null
+
+    const bufferMs = 24 * 60 * 60 * 1000
+    const isExpiringSoon =
+        proProfile.mpTokenExpiresAt !== null &&
+        proProfile.mpTokenExpiresAt.getTime() <= Date.now() + bufferMs
+
+    if (!isExpiringSoon || !proProfile.mpRefreshToken) {
+        return proProfile.mpAccessToken
+    }
+
+    const { clientId, clientSecret } = getMercadoPagoConfig()
+    if (!clientId || !clientSecret) {
+        return proProfile.mpAccessToken
+    }
+
+    try {
+        const res = await fetch('https://api.mercadopago.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                client_id: clientId,
+                client_secret: clientSecret,
+                grant_type: 'refresh_token',
+                refresh_token: proProfile.mpRefreshToken,
+            }),
+        })
+
+        if (!res.ok) {
+            console.warn('No se pudo refrescar el token OAuth de MP:', res.status)
+            return proProfile.mpAccessToken
+        }
+
+        const data = await res.json()
+        if (!data?.access_token) {
+            return proProfile.mpAccessToken
+        }
+
+        const expiresAt = data.expires_in
+            ? new Date(Date.now() + Number(data.expires_in) * 1000)
+            : null
+
+        await prisma.professionalProfile.update({
+            where: { id: proProfile.id },
+            data: {
+                mpAccessToken: data.access_token,
+                mpRefreshToken: data.refresh_token || proProfile.mpRefreshToken,
+                mpTokenExpiresAt: expiresAt,
+            },
+        })
+
+        return data.access_token as string
+    } catch (error) {
+        console.error('Error refrescando token OAuth de Mercado Pago:', error)
+        return proProfile.mpAccessToken
+    }
+}
+
+interface MercadoPagoFeeDetail {
+    type?: string
+    amount?: number
+}
+
+interface MercadoPagoPaymentResponse {
+    id: number | string
+    status?: string
+    status_detail?: string
+    external_reference?: string | null
+    transaction_amount?: number
+    fee_details?: MercadoPagoFeeDetail[]
+    transaction_details?: {
+        net_received_amount?: number
+        total_paid_amount?: number
+    }
+}
+
+async function fetchMercadoPagoPayment(
+    paymentId: string,
+    token: string
+): Promise<MercadoPagoPaymentResponse | null> {
+    try {
+        const res = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+            method: 'GET',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+            },
+            cache: 'no-store',
+        })
+
+        if (!res.ok) return null
+        return (await res.json()) as MercadoPagoPaymentResponse
+    } catch {
+        return null
+    }
+}
+
+export interface ReconcilePaymentResult {
+    ok: boolean
+    appointmentId?: string
+    mpStatus?: string
+    reason?: string
+}
+
+/**
+ * Consulta un pago en Mercado Pago y sincroniza Transaction y Appointment de forma idempotente.
+ */
+export async function reconcileMercadoPagoPayment(
+    paymentId: string,
+    options?: {
+        collectorMpUserId?: string | null
+        appointmentIdHint?: string | null
+    }
+): Promise<ReconcilePaymentResult> {
+    const cleanPaymentId = String(paymentId).trim()
+    if (!cleanPaymentId) {
+        return { ok: false, reason: 'missing_payment_id' }
+    }
+
+    const candidateTokens: string[] = []
+
+    // 1. Si tenemos el mpUserId del vendedor (en webhook), buscamos su token
+    if (options?.collectorMpUserId) {
+        const proByMpUser = await prisma.professionalProfile.findFirst({
+            where: { mpUserId: String(options.collectorMpUserId) },
+            select: {
+                id: true,
+                mpAccessToken: true,
+                mpRefreshToken: true,
+                mpTokenExpiresAt: true,
+            },
+        })
+        if (proByMpUser?.mpAccessToken) {
+            const validToken = await ensureValidProfessionalMpToken(proByMpUser)
+            if (validToken) candidateTokens.push(validToken)
+        }
+    }
+
+    // 2. Si tenemos appointmentIdHint (por ej. retorno de Checkout Pro), buscamos el token del profesional asignado
+    if (options?.appointmentIdHint) {
+        const appt = await prisma.appointment.findUnique({
+            where: { id: options.appointmentIdHint },
+            select: {
+                professional: {
+                    select: {
+                        professionalProfile: {
+                            select: {
+                                id: true,
+                                mpAccessToken: true,
+                                mpRefreshToken: true,
+                                mpTokenExpiresAt: true,
+                            },
+                        },
+                    },
+                },
+            },
+        })
+        const pro = appt?.professional?.professionalProfile
+        if (pro?.mpAccessToken) {
+            const validToken = await ensureValidProfessionalMpToken(pro)
+            if (validToken && !candidateTokens.includes(validToken)) {
+                candidateTokens.push(validToken)
+            }
+        }
+    }
+
+    // 3. Fallback al token general de la plataforma
+    const { accessToken: platformToken } = getMercadoPagoConfig()
+    if (platformToken && !candidateTokens.includes(platformToken)) {
+        candidateTokens.push(platformToken)
+    }
+
+    let payment: MercadoPagoPaymentResponse | null = null
+    for (const token of candidateTokens) {
+        payment = await fetchMercadoPagoPayment(cleanPaymentId, token)
+        if (payment) break
+    }
+
+    if (!payment) {
+        return { ok: false, reason: 'payment_not_found_or_unauthorized' }
+    }
+
+    const appointmentId = payment.external_reference || options?.appointmentIdHint
+    if (!appointmentId) {
+        return { ok: false, mpStatus: payment.status, reason: 'missing_external_reference' }
+    }
+
+    const appointment = await prisma.appointment.findUnique({
+        where: { id: appointmentId },
+        include: {
+            professional: {
+                include: {
+                    professionalProfile: {
+                        select: { hourlyRate: true },
+                    },
+                },
+            },
+            transaction: true,
+        },
+    })
+
+    if (!appointment) {
+        return { ok: false, appointmentId, mpStatus: payment.status, reason: 'appointment_not_found' }
+    }
+
+    const totalAmount =
+        typeof payment.transaction_amount === 'number' && payment.transaction_amount > 0
+            ? Math.round(payment.transaction_amount * 100) / 100
+            : resolveSessionPrice(appointment.professional?.professionalProfile?.hourlyRate)
+
+    const split = calculateMarketplaceSplit(totalAmount)
+
+    const applicationFeeFromMp = payment.fee_details?.find(
+        (fee) => fee.type === 'application_fee'
+    )?.amount
+
+    const platformFee =
+        typeof applicationFeeFromMp === 'number' && applicationFeeFromMp > 0
+            ? Math.round(applicationFeeFromMp * 100) / 100
+            : split.marketplaceFee
+
+    const netReceivedFromMp = payment.transaction_details?.net_received_amount
+    const professionalPayout =
+        typeof netReceivedFromMp === 'number' && netReceivedFromMp > 0
+            ? Math.round(netReceivedFromMp * 100) / 100
+            : split.professionalGrossPayout
+
+    const mpStatus = payment.status || 'unknown'
+
+    if (mpStatus === 'approved') {
+        await prisma.$transaction([
+            prisma.transaction.upsert({
+                where: { appointmentId },
+                update: {
+                    amountTotal: totalAmount,
+                    platformFee,
+                    professionalPayout,
+                    status: 'ESCROW',
+                    provider: 'MERCADOPAGO',
+                    gatewayPaymentId: String(payment.id),
+                },
+                create: {
+                    appointmentId,
+                    amountTotal: totalAmount,
+                    platformFee,
+                    professionalPayout,
+                    status: 'ESCROW',
+                    provider: 'MERCADOPAGO',
+                    gatewayPaymentId: String(payment.id),
+                },
+            }),
+            prisma.appointment.updateMany({
+                where: {
+                    id: appointmentId,
+                    status: 'PENDING_PAYMENT',
+                },
+                data: {
+                    status: 'SEARCHING',
+                },
+            }),
+        ])
+    } else if (mpStatus === 'rejected' || mpStatus === 'cancelled') {
+        await prisma.transaction.updateMany({
+            where: {
+                appointmentId,
+                status: 'PENDING',
+            },
+            data: {
+                status: 'FAILED',
+                gatewayPaymentId: String(payment.id),
+            },
+        })
+    } else if (mpStatus === 'refunded' || mpStatus === 'charged_back') {
+        await prisma.$transaction([
+            prisma.transaction.updateMany({
+                where: { appointmentId },
+                data: {
+                    status: 'REFUNDED',
+                    gatewayPaymentId: String(payment.id),
+                },
+            }),
+            prisma.appointment.updateMany({
+                where: {
+                    id: appointmentId,
+                    status: { in: ['PENDING_PAYMENT', 'SEARCHING', 'ACCEPTED'] },
+                },
+                data: {
+                    status: 'CANCELLED',
+                    endedAt: new Date(),
+                },
+            }),
+        ])
+    }
+
+    return {
+        ok: true,
+        appointmentId,
+        mpStatus,
+    }
 }

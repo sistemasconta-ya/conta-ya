@@ -2,6 +2,7 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
+import { DEFAULT_SESSION_PRICE_ARS } from '@/lib/pricing'
 import { revalidatePath } from 'next/cache'
 
 export interface OnboardingState {
@@ -101,7 +102,7 @@ export async function completeProfessionalOnboarding(
                     licenseNumber,
                     collegeName,
                     documentId,
-                    hourlyRate: 0,
+                    hourlyRate: DEFAULT_SESSION_PRICE_ARS,
                     bankAccountHolder,
                     bankAccountCbu,
                     bankAccountAlias,

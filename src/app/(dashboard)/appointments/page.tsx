@@ -1,13 +1,38 @@
 import { auth } from '@clerk/nextjs/server'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
+import { reconcileMercadoPagoPayment } from '@/lib/mercadopago'
+import { resolveSessionPrice } from '@/lib/pricing'
 import AppointmentsClient from './appointments-client'
 
-export default async function AppointmentsPage() {
+interface AppointmentsPageProps {
+    searchParams: Promise<{
+        mp_status?: string | string[]
+        appointmentId?: string | string[]
+        payment_id?: string | string[]
+        collection_id?: string | string[]
+    }>
+}
+
+export default async function AppointmentsPage({
+    searchParams,
+}: AppointmentsPageProps) {
     const { userId } = await auth()
 
     if (!userId) {
         redirect('/sign-in')
+    }
+
+    const params = await searchParams
+    const pick = (val: string | string[] | undefined) => (Array.isArray(val) ? val[0] : val)
+    const mpStatus = pick(params.mp_status) ?? null
+    const appointmentIdHint = pick(params.appointmentId) ?? null
+    const returnedPaymentId = pick(params.payment_id) ?? pick(params.collection_id) ?? null
+
+    if (returnedPaymentId && returnedPaymentId !== 'null') {
+        await reconcileMercadoPagoPayment(returnedPaymentId, {
+            appointmentIdHint,
+        })
     }
 
     const profile = await prisma.profile.findUnique({
@@ -76,7 +101,9 @@ export default async function AppointmentsPage() {
                   professionalProfile: appointment.professional.professionalProfile
                       ? {
                             ...appointment.professional.professionalProfile,
-                            hourlyRate: Number(appointment.professional.professionalProfile.hourlyRate),
+                            hourlyRate: resolveSessionPrice(
+                                appointment.professional.professionalProfile.hourlyRate
+                            ),
                         }
                       : null,
               }
@@ -99,6 +126,7 @@ export default async function AppointmentsPage() {
             <AppointmentsClient
                 appointments={appointmentItems}
                 isProfessional={isProfessional}
+                mpStatus={mpStatus}
             />
         </main>
     )

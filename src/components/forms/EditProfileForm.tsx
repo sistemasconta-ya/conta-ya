@@ -3,6 +3,8 @@
 import { useState, useActionState, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { updateProfile, ProfileActionState } from '@/actions/profile'
+import { formatCurrency } from '@/lib/utils'
+import { DEFAULT_SESSION_PRICE_ARS } from '@/lib/pricing'
 import {
     User,
     ShieldCheck,
@@ -374,14 +376,19 @@ export default function EditProfileForm({ profile }: EditProfileFormProps) {
                             </div>
 
                             <div className="border-t border-slate-200 pt-5 space-y-5">
-                                <div>
-                                    <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
-                                        <Landmark className="h-4 w-4 text-emerald-900" />
-                                        Cobros y Honorarios Profesionales
-                                    </h3>
-                                    <p className="mt-0.5 text-xs text-slate-500">
-                                        Configuración para recibir tus honorarios por las consultas realizadas. La tarifa la define Conta YA!.
-                                    </p>
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div>
+                                        <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
+                                            <Landmark className="h-4 w-4 text-emerald-900" />
+                                            Cobros y Honorarios Profesionales
+                                        </h3>
+                                        <p className="mt-0.5 text-xs text-slate-500">
+                                            Configuración para recibir tus honorarios por las consultas realizadas. La tarifa la define exclusivamente Conta YA!.
+                                        </p>
+                                    </div>
+                                    <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-900 shrink-0">
+                                        Tarifa vigente: {formatCurrency(profile.professionalProfile?.hourlyRate || DEFAULT_SESSION_PRICE_ARS)}
+                                    </div>
                                 </div>
 
                                 {/* BLOQUE PRINCIPAL: VINCULACIÓN CON MERCADO PAGO (OAUTH) */}

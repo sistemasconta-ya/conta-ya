@@ -22,6 +22,7 @@ import {
 import ProfessionalCategoryIcon from '@/components/shared/ProfessionalCategoryIcon'
 import { PROFESSIONAL_CATEGORIES } from '@/components/shared/professional-categories'
 import { formatCurrency } from '@/lib/utils'
+import { resolveSessionPrice } from '@/lib/pricing'
 
 export default async function DashboardPage() {
     const { userId } = await auth()
@@ -316,12 +317,13 @@ export default async function DashboardPage() {
                                     <strong className="text-slate-800 text-sm">{profile.professionalProfile.licenseNumber}</strong>
                                 </div>
                                 <div>
-                                    <span className="text-slate-500 block">Arancel (30m)</span>
+                                    <span className="text-slate-500 block">Arancel general (30m)</span>
                                     <strong className="text-slate-800 text-sm">
-                                        {Number(profile.professionalProfile.hourlyRate) > 0
-                                            ? formatCurrency(Number(profile.professionalProfile.hourlyRate))
-                                            : 'A definir por Conta YA!'}
+                                        {formatCurrency(resolveSessionPrice(profile.professionalProfile.hourlyRate))}
                                     </strong>
+                                    <span className="text-[11px] text-slate-500 block mt-0.5">
+                                        Definido por Conta YA! (70% profesional)
+                                    </span>
                                 </div>
                             </div>
                         </div>

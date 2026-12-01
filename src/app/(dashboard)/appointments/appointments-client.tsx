@@ -50,11 +50,13 @@ interface AppointmentItem {
 interface AppointmentsClientProps {
     appointments: AppointmentItem[]
     isProfessional: boolean
+    mpStatus?: string | null
 }
 
 export default function AppointmentsClient({
     appointments,
     isProfessional,
+    mpStatus,
 }: AppointmentsClientProps) {
     const router = useRouter()
     const [loadingId, setLoadingId] = useState<string | null>(null)
@@ -141,6 +143,30 @@ export default function AppointmentsClient({
 
     return (
         <div className="space-y-6">
+            {mpStatus === 'success' && (
+                <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 shadow-sm">
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+                    <div>
+                        <p className="font-bold text-sm text-emerald-950">¡Pago acreditado correctamente!</p>
+                        <p className="mt-0.5 text-emerald-800">
+                            Tu consulta quedó registrada y el profesional ya puede aceptarla para iniciar la sesión.
+                        </p>
+                    </div>
+                </div>
+            )}
+
+            {mpStatus === 'pending' && (
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 shadow-sm">
+                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                    <div>
+                        <p className="font-bold text-sm">Pago pendiente de acreditación</p>
+                        <p className="mt-0.5 text-amber-800">
+                            Mercado Pago está procesando tu pago. Ni bien se acredite, tu consulta quedará confirmada automáticamente.
+                        </p>
+                    </div>
+                </div>
+            )}
+
             {/* Filtros */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
                 <div className="flex items-center gap-2">

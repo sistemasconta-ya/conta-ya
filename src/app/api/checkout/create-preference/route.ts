@@ -1,7 +1,12 @@
 import { auth } from '@clerk/nextjs/server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getMercadoPagoConfig } from '@/lib/mercadopago'
+import {
+    ensureValidProfessionalMpToken,
+    getEffectiveBrowserUrl,
+    getMercadoPagoConfig,
+} from '@/lib/mercadopago'
+import { calculateMarketplaceSplit, resolveSessionPrice } from '@/lib/pricing'
 
 export async function POST(request: Request) {
     const { userId } = await auth()
@@ -50,8 +55,9 @@ export async function POST(request: Request) {
         }
 
         const proProfile = appointment.professional.professionalProfile
+        const validMpAccessToken = await ensureValidProfessionalMpToken(proProfile)
 
-        if (!proProfile.mpAccessToken) {
+        if (!validMpAccessToken) {
             return NextResponse.json(
                 {
                     error: 'El profesional seleccionado aún no ha vinculado su cuenta de Mercado Pago para recibir cobros directos.',
@@ -60,10 +66,17 @@ export async function POST(request: Request) {
             )
         }
 
+        const totalAmount = resolveSessionPrice(proProfile.hourlyRate)
+        if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+            return NextResponse.json(
+                { error: 'La tarifa de la consulta no es válida' },
+                { status: 400 }
+            )
+        }
+
         const { appUrl } = getMercadoPagoConfig()
-        const totalAmount = Number(proProfile.hourlyRate)
-        const marketplaceFee = Math.round(totalAmount * 0.3 * 100) / 100 // 30% Conta YA!
-        const proPayout = Math.round((totalAmount - marketplaceFee) * 100) / 100 // 70% Profesional
+        const browserUrl = getEffectiveBrowserUrl(request.url)
+        const { marketplaceFee, professionalGrossPayout } = calculateMarketplaceSplit(totalAmount)
 
         const preferencePayload = {
             items: [
@@ -76,17 +89,18 @@ export async function POST(request: Request) {
                     currency_id: 'ARS',
                 },
             ],
+            // 30% para Conta YA!; Mercado Pago descuenta su comisión de procesamiento del 70% del vendedor (profesional)
             marketplace_fee: marketplaceFee,
             payer: {
                 email: patient.email,
                 name: patient.fullName,
             },
             back_urls: {
-                success: `${appUrl}/appointments?mp_status=success&appointmentId=${appointment.id}`,
-                pending: `${appUrl}/appointments?mp_status=pending&appointmentId=${appointment.id}`,
-                failure: `${appUrl}/booking/payment?mp_status=failure&appointmentId=${appointment.id}`,
+                success: `${browserUrl}/appointments?mp_status=success&appointmentId=${appointment.id}`,
+                pending: `${browserUrl}/appointments?mp_status=pending&appointmentId=${appointment.id}`,
+                failure: `${browserUrl}/booking/payment?mp_status=failure&appointmentId=${appointment.id}`,
             },
-            auto_return: 'approved',
+            ...(browserUrl.startsWith('https://') ? { auto_return: 'approved' } : {}),
             external_reference: appointment.id,
             notification_url: `${appUrl}/api/webhooks/mercadopago`,
             statement_descriptor: 'CONTA YA!',
@@ -97,7 +111,7 @@ export async function POST(request: Request) {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${proProfile.mpAccessToken}`,
+                Authorization: `Bearer ${validMpAccessToken}`,
             },
             body: JSON.stringify(preferencePayload),
         })
@@ -119,7 +133,7 @@ export async function POST(request: Request) {
             update: {
                 amountTotal: totalAmount,
                 platformFee: marketplaceFee,
-                professionalPayout: proPayout,
+                professionalPayout: professionalGrossPayout,
                 status: 'PENDING',
                 provider: 'MERCADOPAGO',
                 gatewayPaymentId: preferenceData.id,
@@ -128,7 +142,7 @@ export async function POST(request: Request) {
                 appointmentId: appointment.id,
                 amountTotal: totalAmount,
                 platformFee: marketplaceFee,
-                professionalPayout: proPayout,
+                professionalPayout: professionalGrossPayout,
                 status: 'PENDING',
                 provider: 'MERCADOPAGO',
                 gatewayPaymentId: preferenceData.id,

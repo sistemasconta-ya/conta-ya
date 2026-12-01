@@ -2,6 +2,7 @@ import { auth, currentUser } from '@clerk/nextjs/server'
 import { redirect } from 'next/navigation'
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
+import { resolveSessionPrice } from '@/lib/pricing'
 import EditProfileForm from '@/components/forms/EditProfileForm'
 
 export default async function ProfilePage() {
@@ -59,7 +60,7 @@ export default async function ProfilePage() {
               isOnline: profile.professionalProfile.isOnline,
               isBusy: profile.professionalProfile.isBusy,
               bio: profile.professionalProfile.bio,
-              hourlyRate: Number(profile.professionalProfile.hourlyRate),
+              hourlyRate: resolveSessionPrice(profile.professionalProfile.hourlyRate),
               bankAccountHolder: profile.professionalProfile.bankAccountHolder,
               bankAccountCbu: profile.professionalProfile.bankAccountCbu,
               bankAccountAlias: profile.professionalProfile.bankAccountAlias,
