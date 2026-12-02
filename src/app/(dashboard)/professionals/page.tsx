@@ -1,31 +1,35 @@
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
 import { resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import ProfessionalsMapView from './map-view'
 
 export const dynamic = 'force-dynamic'
 
 export default async function ProfessionalsPage() {
     // 1. Consulta 100% real a la base de datos PostgreSQL vía Prisma
-    const dbProfessionals = await prisma.professionalProfile.findMany({
-        where: {
-            verificationStatus: 'APPROVED',
-        },
-        include: {
-            profile: {
-                select: {
-                    id: true,
-                    fullName: true,
-                    email: true,
-                    phone: true,
-                    avatarUrl: true,
+    const [pricingConfig, dbProfessionals] = await Promise.all([
+        getPlatformPricingConfig(),
+        prisma.professionalProfile.findMany({
+            where: {
+                verificationStatus: 'APPROVED',
+            },
+            include: {
+                profile: {
+                    select: {
+                        id: true,
+                        fullName: true,
+                        email: true,
+                        phone: true,
+                        avatarUrl: true,
+                    },
                 },
             },
-        },
-        orderBy: {
-            isOnline: 'desc',
-        },
-    })
+            orderBy: {
+                isOnline: 'desc',
+            },
+        }),
+    ])
 
     // 2. Mapeo estructurado para la vista y geolocalización en mapa
     const professionals = dbProfessionals.map((pro, index) => {
@@ -50,7 +54,10 @@ export default async function ProfessionalsPage() {
             specialty: pro.specialty,
             licenseNumber: pro.licenseNumber,
             collegeName: pro.collegeName,
-            hourlyRate: resolveSessionPrice(pro.hourlyRate),
+            hourlyRate: resolveSessionPrice(pro.hourlyRate, {
+                usesGlobalRate: pro.usesGlobalRate,
+                globalRate: pricingConfig.defaultSessionRate,
+            }),
             isOnline: pro.isOnline,
             type,
             lat: -27.7833 + latOffset,

@@ -23,6 +23,9 @@ import ProfessionalCategoryIcon from '@/components/shared/ProfessionalCategoryIc
 import { PROFESSIONAL_CATEGORIES } from '@/components/shared/professional-categories'
 import { formatCurrency } from '@/lib/utils'
 import { resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
+import { isSuperAdminUser } from '@/lib/admin'
+import { SlidersHorizontal } from 'lucide-react'
 
 export default async function DashboardPage() {
     const { userId } = await auth()
@@ -66,12 +69,16 @@ export default async function DashboardPage() {
         )
     }
 
+    const isSuperAdmin = isSuperAdminUser(profile)
+    const pricingConfig = await getPlatformPricingConfig()
+
     // 2. REDIRECCIÓN AUTOMÁTICA SEGÚN COMPLETITUD DE DATOS
     if (profile.role === 'PROFESSIONAL' && !profile.professionalProfile) {
         redirect('/onboarding/professional')
     }
 
     if (
+        !isSuperAdmin &&
         profile.role === 'PATIENT' &&
         (!profile.documentId || !profile.phone || !profile.gender || !profile.birthday)
     ) {
@@ -157,13 +164,27 @@ export default async function DashboardPage() {
                             Hola, <span className="text-emerald-900">{profile.fullName || 'Usuario'}</span>
                         </h1>
                         <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-medium border border-slate-300">
-                            {profile.role === 'PROFESSIONAL' ? 'Profesional' : 'Paciente'}
+                            {isSuperAdmin
+                                ? 'Super Admin'
+                                : profile.role === 'PROFESSIONAL'
+                                ? 'Profesional'
+                                : 'Paciente'}
                         </span>
                     </div>
                     <p className="text-slate-500 text-sm">{profile.email}</p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                    {isSuperAdmin && (
+                        <Link
+                            href="/admin"
+                            className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-colors"
+                        >
+                            <SlidersHorizontal className="w-4 h-4" />
+                            Panel Super Admin
+                        </Link>
+                    )}
+
                     <Link
                         href="/appointments"
                         className="inline-flex items-center gap-2 bg-emerald-900 hover:bg-emerald-950 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-colors"
@@ -191,6 +212,32 @@ export default async function DashboardPage() {
                     )}
                 </div>
             </div>
+
+            {/* ACCESO RÁPIDO SUPER ADMIN */}
+            {isSuperAdmin && (
+                <div className="bg-white border-2 border-emerald-900/20 shadow-sm p-5 sm:p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3.5">
+                        <div className="w-11 h-11 rounded-2xl bg-emerald-900 text-white flex items-center justify-center shrink-0">
+                            <SlidersHorizontal className="w-5 h-5" />
+                        </div>
+                        <div>
+                            <h2 className="text-base font-bold text-slate-900">
+                                Administración Global de Tarifas
+                            </h2>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                                Tarifa general vigente: <strong className="text-slate-900">{formatCurrency(pricingConfig.defaultSessionRate)}</strong> · Comisión plataforma: <strong className="text-slate-900">{pricingConfig.platformFeePercentage}%</strong>
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href="/admin"
+                        className="inline-flex items-center justify-center gap-2 bg-emerald-900 hover:bg-emerald-950 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-sm transition-colors shrink-0"
+                    >
+                        Gestionar Tarifas
+                        <ChevronRight className="w-4 h-4" />
+                    </Link>
+                </div>
+            )}
 
             {/* VISTA PACIENTE */}
             {profile.role === 'PATIENT' && (
@@ -319,10 +366,15 @@ export default async function DashboardPage() {
                                 <div>
                                     <span className="text-slate-500 block">Arancel general (30m)</span>
                                     <strong className="text-slate-800 text-sm">
-                                        {formatCurrency(resolveSessionPrice(profile.professionalProfile.hourlyRate))}
+                                        {formatCurrency(
+                                            resolveSessionPrice(profile.professionalProfile.hourlyRate, {
+                                                usesGlobalRate: profile.professionalProfile.usesGlobalRate,
+                                                globalRate: pricingConfig.defaultSessionRate,
+                                            })
+                                        )}
                                     </strong>
                                     <span className="text-[11px] text-slate-500 block mt-0.5">
-                                        Definido por Conta YA! (70% profesional)
+                                        Definido por Conta YA! ({100 - pricingConfig.platformFeePercentage}% profesional)
                                     </span>
                                 </div>
                             </div>

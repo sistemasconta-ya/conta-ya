@@ -2,7 +2,7 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
-import { DEFAULT_SESSION_PRICE_ARS } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import { revalidatePath } from 'next/cache'
 
 export interface ProfileActionState {
@@ -101,6 +101,8 @@ export async function updateProfile(
             const currentSpecialty = specialty || existingProfile.professionalProfile?.specialty || ''
 
             if (currentLicense && currentCollege && currentSpecialty) {
+                const pricingConfig = await getPlatformPricingConfig()
+
                 await prisma.professionalProfile.upsert({
                     where: { profileId: existingProfile.id },
                     update: {
@@ -120,7 +122,8 @@ export async function updateProfile(
                         licenseNumber: currentLicense,
                         collegeName: currentCollege,
                         documentId: proDocumentId || documentId,
-                        hourlyRate: DEFAULT_SESSION_PRICE_ARS,
+                        hourlyRate: pricingConfig.defaultSessionRate,
+                        usesGlobalRate: true,
                         bio: bio || null,
                         bankAccountHolder: bankAccountHolderInput || null,
                         bankAccountCbu: bankAccountCbuInput || null,

@@ -2,7 +2,7 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
-import { DEFAULT_SESSION_PRICE_ARS } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import { revalidatePath } from 'next/cache'
 
 export interface OnboardingState {
@@ -76,6 +76,8 @@ export async function completeProfessionalOnboarding(
             return { error: 'No se encontró el perfil de usuario' }
         }
 
+        const pricingConfig = await getPlatformPricingConfig()
+
         await prisma.$transaction([
             prisma.profile.update({
                 where: { id: profile.id },
@@ -102,7 +104,8 @@ export async function completeProfessionalOnboarding(
                     licenseNumber,
                     collegeName,
                     documentId,
-                    hourlyRate: DEFAULT_SESSION_PRICE_ARS,
+                    hourlyRate: pricingConfig.defaultSessionRate,
+                    usesGlobalRate: true,
                     bankAccountHolder,
                     bankAccountCbu,
                     bankAccountAlias,

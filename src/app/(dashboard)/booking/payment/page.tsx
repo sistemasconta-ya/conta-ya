@@ -2,6 +2,7 @@ import { auth } from '@clerk/nextjs/server'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import BookingPaymentClient from './payment-client'
 
 interface BookingPaymentPageProps {
@@ -55,6 +56,7 @@ export default async function BookingPaymentPage({
                         select: {
                             specialty: true,
                             hourlyRate: true,
+                            usesGlobalRate: true,
                             isOnline: true,
                             mpAccessToken: true,
                         },
@@ -82,7 +84,11 @@ export default async function BookingPaymentPage({
         redirect('/professionals')
     }
 
-    const sessionPrice = resolveSessionPrice(professionalDetails.hourlyRate)
+    const pricingConfig = await getPlatformPricingConfig()
+    const sessionPrice = resolveSessionPrice(professionalDetails.hourlyRate, {
+        usesGlobalRate: professionalDetails.usesGlobalRate,
+        globalRate: pricingConfig.defaultSessionRate,
+    })
     const isMpReady = Boolean(professionalDetails.mpAccessToken)
 
     return (

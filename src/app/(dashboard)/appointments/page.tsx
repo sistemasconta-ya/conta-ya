@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { reconcileMercadoPagoPayment } from '@/lib/mercadopago'
 import { resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import AppointmentsClient from './appointments-client'
 
 interface AppointmentsPageProps {
@@ -82,6 +83,7 @@ export default async function AppointmentsPage({
                         select: {
                             specialty: true,
                             hourlyRate: true,
+                            usesGlobalRate: true,
                             licenseNumber: true,
                         },
                     },
@@ -93,6 +95,8 @@ export default async function AppointmentsPage({
         },
     })
 
+    const pricingConfig = await getPlatformPricingConfig()
+
     const appointmentItems = appointments.map((appointment) => ({
         ...appointment,
         professional: appointment.professional
@@ -102,7 +106,12 @@ export default async function AppointmentsPage({
                       ? {
                             ...appointment.professional.professionalProfile,
                             hourlyRate: resolveSessionPrice(
-                                appointment.professional.professionalProfile.hourlyRate
+                                appointment.professional.professionalProfile.hourlyRate,
+                                {
+                                    usesGlobalRate:
+                                        appointment.professional.professionalProfile.usesGlobalRate,
+                                    globalRate: pricingConfig.defaultSessionRate,
+                                }
                             ),
                         }
                       : null,

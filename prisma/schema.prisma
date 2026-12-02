@@ -88,9 +88,10 @@ model ProfessionalProfile {
   isOnline Boolean @default(false)
   isBusy   Boolean @default(false)
 
-  // Información Pública
-  bio        String?
-  hourlyRate Decimal @db.Decimal(10, 2)
+  // Información Pública y Tarifas (definidas por Conta YA!)
+  bio            String?
+  hourlyRate     Decimal @db.Decimal(10, 2)
+  usesGlobalRate Boolean @default(true)
 
   // Datos privados para liquidar pagos a profesionales
   bankAccountHolder String?
@@ -190,4 +191,19 @@ model Review {
   createdAt DateTime @default(now())
 
   @@map("reviews")
+}
+
+// --------------------------------------
+// CONFIGURACIÓN GLOBAL DE TARIFAS (SUPER ADMIN)
+// --------------------------------------
+
+model PlatformSettings {
+  id                    String   @id @default("default")
+  defaultSessionRate    Decimal  @default(30000) @db.Decimal(10, 2)
+  platformFeePercentage Decimal  @default(30) @db.Decimal(5, 2)
+  updatedByProfileId    String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@map("platform_settings")
 }

@@ -7,6 +7,7 @@ import {
     getMercadoPagoConfig,
 } from '@/lib/mercadopago'
 import { calculateMarketplaceSplit, resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 
 export async function POST(request: Request) {
     const { userId } = await auth()
@@ -66,7 +67,11 @@ export async function POST(request: Request) {
             )
         }
 
-        const totalAmount = resolveSessionPrice(proProfile.hourlyRate)
+        const pricingConfig = await getPlatformPricingConfig()
+        const totalAmount = resolveSessionPrice(proProfile.hourlyRate, {
+            usesGlobalRate: proProfile.usesGlobalRate,
+            globalRate: pricingConfig.defaultSessionRate,
+        })
         if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
             return NextResponse.json(
                 { error: 'La tarifa de la consulta no es válida' },
@@ -76,7 +81,10 @@ export async function POST(request: Request) {
 
         const { appUrl } = getMercadoPagoConfig()
         const browserUrl = getEffectiveBrowserUrl(request.url)
-        const { marketplaceFee, professionalGrossPayout } = calculateMarketplaceSplit(totalAmount)
+        const { marketplaceFee, professionalGrossPayout } = calculateMarketplaceSplit(
+            totalAmount,
+            pricingConfig.platformFeePercentage
+        )
 
         const preferencePayload = {
             items: [

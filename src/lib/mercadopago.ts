@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { calculateMarketplaceSplit, resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 
 /**
  * Utilidad unificada para credenciales y configuración de Mercado Pago Marketplace.
@@ -302,7 +303,10 @@ export async function reconcileMercadoPagoPayment(
             professional: {
                 include: {
                     professionalProfile: {
-                        select: { hourlyRate: true },
+                        select: {
+                            hourlyRate: true,
+                            usesGlobalRate: true,
+                        },
                     },
                 },
             },
@@ -314,12 +318,17 @@ export async function reconcileMercadoPagoPayment(
         return { ok: false, appointmentId, mpStatus: payment.status, reason: 'appointment_not_found' }
     }
 
+    const pricingConfig = await getPlatformPricingConfig()
+
     const totalAmount =
         typeof payment.transaction_amount === 'number' && payment.transaction_amount > 0
             ? Math.round(payment.transaction_amount * 100) / 100
-            : resolveSessionPrice(appointment.professional?.professionalProfile?.hourlyRate)
+            : resolveSessionPrice(appointment.professional?.professionalProfile?.hourlyRate, {
+                  usesGlobalRate: appointment.professional?.professionalProfile?.usesGlobalRate,
+                  globalRate: pricingConfig.defaultSessionRate,
+              })
 
-    const split = calculateMarketplaceSplit(totalAmount)
+    const split = calculateMarketplaceSplit(totalAmount, pricingConfig.platformFeePercentage)
 
     const applicationFeeFromMp = payment.fee_details?.find(
         (fee) => fee.type === 'application_fee'

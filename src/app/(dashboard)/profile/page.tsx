@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
 import { resolveSessionPrice } from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import EditProfileForm from '@/components/forms/EditProfileForm'
 
 export default async function ProfilePage() {
@@ -45,6 +46,8 @@ export default async function ProfilePage() {
         redirect('/sign-in')
     }
 
+    const pricingConfig = await getPlatformPricingConfig()
+
     // 2. Serializar datos profesionales sin exponer tokens sensibles de Mercado Pago
     const professionalProfileData = profile.professionalProfile
         ? {
@@ -60,7 +63,10 @@ export default async function ProfilePage() {
               isOnline: profile.professionalProfile.isOnline,
               isBusy: profile.professionalProfile.isBusy,
               bio: profile.professionalProfile.bio,
-              hourlyRate: resolveSessionPrice(profile.professionalProfile.hourlyRate),
+              hourlyRate: resolveSessionPrice(profile.professionalProfile.hourlyRate, {
+                  usesGlobalRate: profile.professionalProfile.usesGlobalRate,
+                  globalRate: pricingConfig.defaultSessionRate,
+              }),
               bankAccountHolder: profile.professionalProfile.bankAccountHolder,
               bankAccountCbu: profile.professionalProfile.bankAccountCbu,
               bankAccountAlias: profile.professionalProfile.bankAccountAlias,
