@@ -22,6 +22,8 @@ import {
 
 interface AppointmentItem {
     id: string
+    patientId: string
+    professionalId: string | null
     status: 'PENDING_PAYMENT' | 'SEARCHING' | 'ACCEPTED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'DISPUTED'
     scheduledAt: Date | string | null
     startedAt: Date | string | null
@@ -50,12 +52,14 @@ interface AppointmentItem {
 interface AppointmentsClientProps {
     appointments: AppointmentItem[]
     isProfessional: boolean
+    currentProfileId: string
     mpStatus?: string | null
 }
 
 export default function AppointmentsClient({
     appointments,
     isProfessional,
+    currentProfileId,
     mpStatus,
 }: AppointmentsClientProps) {
     const router = useRouter()
@@ -212,14 +216,12 @@ export default function AppointmentsClient({
                     </button>
                 </div>
 
-                {!isProfessional && (
-                    <Link
-                        href="/professionals"
-                        className="inline-flex items-center gap-2 text-xs font-semibold bg-emerald-900 hover:bg-emerald-950 text-white px-4 py-2 rounded-xl shadow-sm transition-all"
-                    >
-                        <Search className="w-3.5 h-3.5" /> Solicitar Nueva Consulta
-                    </Link>
-                )}
+                <Link
+                    href="/professionals"
+                    className="inline-flex items-center gap-2 text-xs font-semibold bg-emerald-900 hover:bg-emerald-950 text-white px-4 py-2 rounded-xl shadow-sm transition-all"
+                >
+                    <Search className="w-3.5 h-3.5" /> Solicitar Nueva Consulta
+                </Link>
             </div>
 
             {/* Listado de Consultas */}
@@ -231,27 +233,31 @@ export default function AppointmentsClient({
                     <h3 className="text-base font-bold text-slate-900 mb-1">No hay consultas en esta sección</h3>
                     <p className="text-xs text-slate-500 max-w-sm mx-auto mb-6">
                         {isProfessional
-                            ? 'Las solicitudes de los pacientes aparecerán aquí en tiempo real cuando sean asignadas.'
+                            ? 'Las solicitudes de pacientes aparecerán aquí cuando sean asignadas, o podés solicitar una consulta con otro colega.'
                             : 'Puedes explorar los especialistas disponibles y solicitar una consulta inmediata.'}
                     </p>
-                    {!isProfessional && (
-                        <Link
-                            href="/professionals"
-                            className="inline-flex items-center gap-2 text-xs font-semibold bg-emerald-900 text-white px-5 py-2.5 rounded-xl"
-                        >
-                            Ver Especialistas Disponibles <ArrowRight className="w-4 h-4" />
-                        </Link>
-                    )}
+                    <Link
+                        href="/professionals"
+                        className="inline-flex items-center gap-2 text-xs font-semibold bg-emerald-900 text-white px-5 py-2.5 rounded-xl"
+                    >
+                        Ver Especialistas Disponibles <ArrowRight className="w-4 h-4" />
+                    </Link>
                 </div>
             ) : (
                 <div className="grid gap-4">
                     {filteredAppointments.map((app) => {
-                        const targetName = isProfessional
+                        const isRequester = app.patientId === currentProfileId
+                        const isAttendingPro =
+                            !isRequester &&
+                            (app.professionalId === currentProfileId ||
+                                (isProfessional && app.status === 'SEARCHING'))
+
+                        const targetName = isAttendingPro
                             ? app.patient.fullName || 'Paciente'
                             : app.professional?.fullName || 'Buscando especialista...'
 
-                        const targetSub = isProfessional
-                            ? `DNI / Tel: ${app.patient.phone || 'No registrado'}`
+                        const targetSub = isAttendingPro
+                            ? `Tel: ${app.patient.phone || 'No registrado'} · Atendés esta consulta`
                             : app.professional?.professionalProfile?.specialty || 'Atención personalizada (30 min)'
 
                         const canJoinCall =
@@ -297,7 +303,7 @@ export default function AppointmentsClient({
 
                                 {/* Acciones */}
                                 <div className="flex items-center gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
-                                    {isProfessional && app.status === 'SEARCHING' && (
+                                    {isAttendingPro && app.status === 'SEARCHING' && (
                                         <button
                                             onClick={() => handleAccept(app.id)}
                                             disabled={loadingId === app.id}
@@ -324,7 +330,7 @@ export default function AppointmentsClient({
                                         </Link>
                                     )}
 
-                                    {!isProfessional && app.status === 'PENDING_PAYMENT' && (
+                                    {isRequester && app.status === 'PENDING_PAYMENT' && (
                                         <Link
                                             href={`/booking/payment?appointmentId=${app.id}`}
                                             className="inline-flex items-center gap-1.5 bg-emerald-900 hover:bg-emerald-950 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-all shadow-sm"

@@ -13,6 +13,7 @@ import {
     Clock,
     Video,
     Inbox,
+    Search,
 } from 'lucide-react'
 import {
     ProfessionalPendingRequests,
@@ -86,35 +87,36 @@ export default async function DashboardPage() {
     }
 
     // 3. CONSULTAS REALES EN BASE DE DATOS SEGÚN EL ROL
-    let patientActiveAppointments: any[] = []
-    let professionalPendingAppointments: any[] = []
-    let professionalActiveAppointments: any[] = []
-
-    if (profile.role === 'PATIENT') {
-        patientActiveAppointments = await prisma.appointment.findMany({
-            where: {
-                patientId: profile.id,
-                status: { in: ['SEARCHING', 'ACCEPTED', 'IN_PROGRESS'] },
-            },
-            include: {
-                professional: {
-                    select: {
-                        fullName: true,
-                        professionalProfile: {
-                            select: {
-                                specialty: true,
-                            },
+    // Cualquier usuario (incluso PROFESSIONAL o ADMIN) puede solicitar consultas como paciente/solicitante.
+    const patientActiveAppointments = await prisma.appointment.findMany({
+        where: {
+            patientId: profile.id,
+            status: { in: ['SEARCHING', 'ACCEPTED', 'IN_PROGRESS'] },
+        },
+        include: {
+            professional: {
+                select: {
+                    fullName: true,
+                    professionalProfile: {
+                        select: {
+                            specialty: true,
                         },
                     },
                 },
             },
-            orderBy: { createdAt: 'desc' },
-        })
-    } else if (profile.role === 'PROFESSIONAL') {
+        },
+        orderBy: { createdAt: 'desc' },
+    })
+
+    let professionalPendingAppointments: any[] = []
+    let professionalActiveAppointments: any[] = []
+
+    if (profile.role === 'PROFESSIONAL') {
         if (profile.professionalProfile?.verificationStatus === 'APPROVED') {
-            // Only verified professionals can review unassigned patient requests.
+            // Only verified professionals can review unassigned patient requests (excluyendo solicitudes propias).
             professionalPendingAppointments = await prisma.appointment.findMany({
                 where: {
+                    patientId: { not: profile.id },
                     OR: [
                         { professionalId: profile.id, status: 'SEARCHING' },
                         { professionalId: null, status: 'SEARCHING' },
@@ -134,7 +136,7 @@ export default async function DashboardPage() {
             })
         }
 
-        // Consultas aceptadas o en curso
+        // Consultas aceptadas o en curso que atiende como profesional
         professionalActiveAppointments = await prisma.appointment.findMany({
             where: {
                 professionalId: profile.id,
@@ -202,13 +204,22 @@ export default async function DashboardPage() {
                             ¿Sos profesional? Registrate
                         </Link>
                     ) : (
-                        <Link
-                            href="/profile"
-                            className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition-colors"
-                        >
-                            <User className="w-4 h-4 text-emerald-900" />
-                            Editar Perfil
-                        </Link>
+                        <>
+                            <Link
+                                href="/professionals"
+                                className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition-colors"
+                            >
+                                <Search className="w-4 h-4 text-emerald-900" />
+                                Consultar Profesional
+                            </Link>
+                            <Link
+                                href="/profile"
+                                className="inline-flex items-center gap-2 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition-colors"
+                            >
+                                <User className="w-4 h-4 text-emerald-900" />
+                                Editar Perfil
+                            </Link>
+                        </>
                     )}
                 </div>
             </div>
@@ -309,6 +320,12 @@ export default async function DashboardPage() {
             {/* VISTA PROFESIONAL */}
             {profile.role === 'PROFESSIONAL' && profile.professionalProfile && (
                 <div className="space-y-6">
+                    {/* Consultas solicitadas por este profesional como paciente */}
+                    <ActiveSessionsList
+                        sessions={patientActiveAppointments}
+                        isProfessional={false}
+                    />
+
                     {/* Control de Disponibilidad en Tiempo Real (Uber-style) */}
                     <ProfessionalAvailabilityToggle
                         initialIsOnline={profile.professionalProfile.isOnline}

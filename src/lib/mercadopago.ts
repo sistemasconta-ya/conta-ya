@@ -348,6 +348,8 @@ export async function reconcileMercadoPagoPayment(
     const mpStatus = payment.status || 'unknown'
 
     if (mpStatus === 'approved') {
+        const nextAppointmentStatus = appointment.professionalId ? 'ACCEPTED' : 'SEARCHING'
+
         await prisma.$transaction([
             prisma.transaction.upsert({
                 where: { appointmentId },
@@ -375,7 +377,7 @@ export async function reconcileMercadoPagoPayment(
                     status: 'PENDING_PAYMENT',
                 },
                 data: {
-                    status: 'SEARCHING',
+                    status: nextAppointmentStatus,
                 },
             }),
         ])

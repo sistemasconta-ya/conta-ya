@@ -198,14 +198,19 @@ export async function startAppointmentSession(
             return { success: true, appointmentId }
         }
 
-        if (appointment.status !== 'ACCEPTED') {
-            return { error: 'La cita debe estar aceptada antes de iniciar la sesión' }
+        const canStart =
+            appointment.status === 'ACCEPTED' ||
+            (appointment.status === 'SEARCHING' && appointment.professionalId !== null)
+
+        if (!canStart) {
+            return { error: 'La cita debe estar confirmada antes de iniciar la sesión' }
         }
 
         const result = await prisma.appointment.updateMany({
             where: {
                 id: appointmentId,
-                status: 'ACCEPTED',
+                status: { in: ['ACCEPTED', 'SEARCHING'] },
+                professionalId: { not: null },
                 OR: [
                     { patientId: profile.id },
                     { professionalId: profile.id },

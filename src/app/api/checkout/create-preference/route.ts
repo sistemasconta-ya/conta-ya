@@ -56,6 +56,17 @@ export async function POST(request: Request) {
         }
 
         const proProfile = appointment.professional.professionalProfile
+
+        if (
+            appointment.patientId === appointment.professionalId ||
+            patient.id === appointment.professional.id
+        ) {
+            return NextResponse.json(
+                { error: 'No podés pagar o agendar una consulta contigo mismo.' },
+                { status: 400 }
+            )
+        }
+
         const validMpAccessToken = await ensureValidProfessionalMpToken(proProfile)
 
         if (!validMpAccessToken) {
@@ -104,8 +115,8 @@ export async function POST(request: Request) {
                 name: patient.fullName,
             },
             back_urls: {
-                success: `${browserUrl}/appointments?mp_status=success&appointmentId=${appointment.id}`,
-                pending: `${browserUrl}/appointments?mp_status=pending&appointmentId=${appointment.id}`,
+                success: `${browserUrl}/call/${appointment.id}?mp_status=success`,
+                pending: `${browserUrl}/call/${appointment.id}?mp_status=pending`,
                 failure: `${browserUrl}/booking/payment?mp_status=failure&appointmentId=${appointment.id}`,
             },
             ...(browserUrl.startsWith('https://') ? { auto_return: 'approved' } : {}),

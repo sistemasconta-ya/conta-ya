@@ -1,4 +1,5 @@
 import { Suspense } from 'react'
+import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
 import { resolveSessionPrice } from '@/lib/pricing'
 import { getPlatformPricingConfig } from '@/lib/pricing-server'
@@ -7,8 +8,16 @@ import ProfessionalsMapView from './map-view'
 export const dynamic = 'force-dynamic'
 
 export default async function ProfessionalsPage() {
+    const { userId } = await auth()
+
     // 1. Consulta 100% real a la base de datos PostgreSQL vía Prisma
-    const [pricingConfig, dbProfessionals] = await Promise.all([
+    const [currentProfile, pricingConfig, dbProfessionals] = await Promise.all([
+        userId
+            ? prisma.profile.findUnique({
+                  where: { clerkId: userId },
+                  select: { id: true },
+              })
+            : Promise.resolve(null),
         getPlatformPricingConfig(),
         prisma.professionalProfile.findMany({
             where: {
@@ -74,7 +83,10 @@ export default async function ProfessionalsPage() {
                 </div>
             }
         >
-            <ProfessionalsMapView professionals={professionals} />
+            <ProfessionalsMapView
+                professionals={professionals}
+                currentProfileId={currentProfile?.id ?? null}
+            />
         </Suspense>
     )
 }

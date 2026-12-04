@@ -240,7 +240,13 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
     const [credentials, setCredentials] = useState<LiveKitCredentials | null>(null)
     const [callError, setCallError] = useState<string | null>(null)
     const [mediaWarning, setMediaWarning] = useState<string | null>(null)
+    const [focusLockNotice, setFocusLockNotice] = useState<string | null>(null)
     const [isEnding, setIsEnding] = useState(false)
+    const [focusLocked, setFocusLocked] = useState(
+        appointment.status === 'IN_PROGRESS' ||
+            appointment.status === 'ACCEPTED' ||
+            appointment.status === 'SEARCHING'
+    )
     const [connectionAttempt, setConnectionAttempt] = useState(0)
     const [sessionStartedAt, setSessionStartedAt] = useState(appointment.startedAt)
 
@@ -249,7 +255,7 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
     const fetchedAttemptRef = useRef<number | null>(null)
 
     useEffect(() => {
-        if (status !== 'ACCEPTED') return
+        if (status !== 'ACCEPTED' && status !== 'SEARCHING') return
 
         let isCurrent = true
         startAppointmentSession(appointment.id)
@@ -271,6 +277,35 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
             isCurrent = false
         }
     }, [appointment.id, status])
+
+    // Focus Mode: bloquear botón Atrás y cierre/recarga de pestaña mientras la consulta está activa
+    useEffect(() => {
+        if (!focusLocked) return
+
+        window.history.pushState({ callFocusLock: true }, '', window.location.href)
+
+        const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+            if (isEndingRef.current) return
+            event.preventDefault()
+            event.returnValue = ''
+        }
+
+        const handlePopState = () => {
+            if (isEndingRef.current) return
+            window.history.pushState({ callFocusLock: true }, '', window.location.href)
+            setFocusLockNotice(
+                'La consulta está en curso. Para salir debés presionar "Finalizar consulta".'
+            )
+        }
+
+        window.addEventListener('beforeunload', handleBeforeUnload)
+        window.addEventListener('popstate', handlePopState)
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload)
+            window.removeEventListener('popstate', handlePopState)
+        }
+    }, [focusLocked])
 
     useEffect(() => {
         if (status !== 'IN_PROGRESS') return
@@ -321,6 +356,7 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
 
         completionInFlightRef.current = true
         isEndingRef.current = true
+        setFocusLocked(false)
         setIsEnding(true)
 
         completeAppointment(appointment.id)
@@ -328,19 +364,21 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
                 if (!result.success) {
                     completionInFlightRef.current = false
                     isEndingRef.current = false
+                    setFocusLocked(true)
                     setCallError(
                         result.error || 'No se pudo finalizar la sesión al terminar el tiempo'
                     )
                     setIsEnding(false)
                     return
                 }
-                routerRef.current.push('/appointments')
+                routerRef.current.replace('/appointments')
                 routerRef.current.refresh()
             })
             .catch((error: unknown) => {
                 console.error('Error al finalizar la consulta por tiempo:', error)
                 completionInFlightRef.current = false
                 isEndingRef.current = false
+                setFocusLocked(true)
                 setCallError('No se pudo finalizar la sesión al terminar el tiempo')
                 setIsEnding(false)
             })
@@ -349,21 +387,24 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
     const handleEndCall = async () => {
         if (!confirm('¿Estás seguro de que deseas finalizar la sesión de consulta?')) return
         isEndingRef.current = true
+        setFocusLocked(false)
         setIsEnding(true)
 
         try {
             const result = await completeAppointment(appointment.id)
             if (!result.success) {
                 isEndingRef.current = false
+                setFocusLocked(true)
                 setCallError(result.error || 'No se pudo finalizar la sesión')
                 setIsEnding(false)
                 return
             }
-            router.push('/appointments')
+            router.replace('/appointments')
             router.refresh()
         } catch (error) {
             console.error('Error al finalizar la consulta:', error)
             isEndingRef.current = false
+            setFocusLocked(true)
             setCallError('No se pudo finalizar la sesión. Inténtalo nuevamente.')
             setIsEnding(false)
         }
@@ -412,8 +453,12 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
         }
 
         if (reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.ROOM_CLOSED) {
+            isEndingRef.current = true
+            setFocusLocked(false)
             setCredentials(null)
-            setCallError('La sala de consulta fue cerrada.')
+            setCallError('La consulta fue finalizada. Redirigiendo a tus consultas...')
+            routerRef.current.replace('/appointments')
+            routerRef.current.refresh()
             return
         }
 
@@ -433,8 +478,27 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
         : appointment.professional?.professionalProfile?.specialty || 'Especialista'
 
     return (
-        <main className="call-page min-h-[calc(100vh-4rem)] p-2 font-sans text-white sm:p-4 md:p-6">
-            <div className="call-room-shell mx-auto flex min-h-[calc(100vh-5rem)] w-full max-w-6xl flex-col gap-4 rounded-3xl border border-slate-800/80 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-xl sm:min-h-[calc(100vh-6rem)] sm:gap-6 sm:rounded-[32px] sm:p-5 md:p-7">
+        <main className="call-page fixed inset-0 z-50 overflow-y-auto bg-slate-950 p-2 font-sans text-white sm:p-4 md:p-6">
+            <div className="call-room-shell mx-auto flex min-h-full w-full max-w-6xl flex-col gap-4 rounded-3xl border border-slate-800/80 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-xl sm:gap-5 sm:rounded-[32px] sm:p-5 md:p-7">
+                {focusLockNotice && (
+                    <div
+                        role="status"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-medium text-amber-200"
+                    >
+                        <div className="flex items-center gap-2">
+                            <Shield className="h-4 w-4 shrink-0 text-amber-400" />
+                            <span>{focusLockNotice}</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setFocusLockNotice(null)}
+                            className="shrink-0 font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-100 cursor-pointer"
+                        >
+                            Entendido
+                        </button>
+                    </div>
+                )}
+
                 {callError && (
                     <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
                         {callError}

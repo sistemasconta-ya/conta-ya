@@ -53,8 +53,10 @@ export interface ProfessionalItem {
 
 export default function ProfessionalsMapView({
     professionals,
+    currentProfileId,
 }: {
     professionals: ProfessionalItem[]
+    currentProfileId?: string | null
 }) {
     const router = useRouter()
     const searchParams = useSearchParams()
@@ -70,6 +72,10 @@ export default function ProfessionalsMapView({
     }
 
     const handleSelectProfessional = async (profileId: string) => {
+        if (currentProfileId && profileId === currentProfileId) {
+            setSelectionError('No podés solicitar una consulta contigo mismo.')
+            return
+        }
         if (bookingRequestInFlight.current) return
 
         bookingRequestInFlight.current = true
@@ -305,19 +311,27 @@ export default function ProfessionalsMapView({
                                                     )}
                                                 </div>
                                                 <div className="flex shrink-0 flex-col items-end gap-1">
-                                                    <button
-                                                        onClick={() => handleSelectProfessional(professional.profileId)}
-                                                        disabled={requestingId === professional.profileId}
-                                                        className="inline-flex min-w-[88px] cursor-pointer items-center justify-center gap-1 rounded-full bg-emerald-700 px-2.5 py-1.5 text-[10px] font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-50 sm:min-w-[100px] sm:text-[11px]"
-                                                    >
-                                                        {requestingId === professional.profileId ? (
-                                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                                        ) : (
-                                                            <Video className="h-3 w-3" aria-hidden="true" />
-                                                        )}
-                                                        {requestingId === professional.profileId ? 'Preparando' : 'Conectate'}
-                                                    </button>
-                                                    <ChevronRight className="mr-1 h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                                                    {currentProfileId && professional.profileId === currentProfileId ? (
+                                                        <span className="inline-flex min-w-[88px] items-center justify-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 sm:min-w-[100px] sm:text-[11px]">
+                                                            Tu perfil
+                                                        </span>
+                                                    ) : (
+                                                        <>
+                                                            <button
+                                                                onClick={() => handleSelectProfessional(professional.profileId)}
+                                                                disabled={requestingId === professional.profileId}
+                                                                className="inline-flex min-w-[88px] cursor-pointer items-center justify-center gap-1 rounded-full bg-emerald-700 px-2.5 py-1.5 text-[10px] font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-50 sm:min-w-[100px] sm:text-[11px]"
+                                                            >
+                                                                {requestingId === professional.profileId ? (
+                                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                                ) : (
+                                                                    <Video className="h-3 w-3" aria-hidden="true" />
+                                                                )}
+                                                                {requestingId === professional.profileId ? 'Preparando' : 'Solicitar consulta'}
+                                                            </button>
+                                                            <ChevronRight className="mr-1 h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                                                        </>
+                                                    )}
                                                 </div>
                                             </article>
                                         )

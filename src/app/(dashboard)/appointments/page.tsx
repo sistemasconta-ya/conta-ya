@@ -51,14 +51,15 @@ export default async function AppointmentsPage({
 
     const isProfessional = profile.role === 'PROFESSIONAL'
 
-    // Consultar citas reales desde PostgreSQL mediante Prisma
+    // Consultar citas reales desde PostgreSQL mediante Prisma (incluyendo consultas solicitadas por profesionales)
     const appointments = await prisma.appointment.findMany({
         where: isProfessional
             ? {
                   OR: [
+                      { patientId: profile.id },
                       { professionalId: profile.id },
                       ...(profile.professionalProfile?.verificationStatus === 'APPROVED'
-                          ? [{ status: 'SEARCHING' as const }]
+                          ? [{ status: 'SEARCHING' as const, professionalId: null, patientId: { not: profile.id } }]
                           : []),
                   ],
               }
@@ -135,6 +136,7 @@ export default async function AppointmentsPage({
             <AppointmentsClient
                 appointments={appointmentItems}
                 isProfessional={isProfessional}
+                currentProfileId={profile.id}
                 mpStatus={mpStatus}
             />
         </main>

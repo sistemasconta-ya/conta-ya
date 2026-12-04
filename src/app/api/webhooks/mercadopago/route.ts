@@ -33,7 +33,8 @@ export async function POST(request: Request) {
             revalidatePath('/dashboard')
             revalidatePath('/appointments')
             if (result.appointmentId) {
-                revalidatePath(`/booking/payment`)
+                revalidatePath('/booking/payment')
+                revalidatePath(`/call/${result.appointmentId}`)
             }
         } else {
             console.warn('[Mercado Pago Webhook] No se pudo reconciliar el pago:', {

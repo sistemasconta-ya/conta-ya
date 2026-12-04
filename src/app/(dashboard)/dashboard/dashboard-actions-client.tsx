@@ -94,8 +94,8 @@ interface ActiveSessionsProps {
         id: string
         status: string
         roomUrl: string | null
-        patient?: { fullName: string }
-        professional?: { fullName: string; professionalProfile?: { specialty: string } | null }
+        patient?: { fullName: string } | null
+        professional?: { fullName: string; professionalProfile?: { specialty: string } | null } | null
         durationMinutes: number
         scheduledAt: Date | string | null
     }>
