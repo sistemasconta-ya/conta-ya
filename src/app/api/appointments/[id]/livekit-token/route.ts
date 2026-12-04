@@ -16,9 +16,9 @@ export async function POST(
         return NextResponse.json({ error: 'Usuario no autenticado' }, { status: 401 })
     }
 
-    const serverUrl = process.env.LIVEKIT_URL
-    const apiKey = process.env.LIVEKIT_API_KEY
-    const apiSecret = process.env.LIVEKIT_API_SECRET
+    const serverUrl = process.env.LIVEKIT_URL?.trim()
+    const apiKey = process.env.LIVEKIT_API_KEY?.trim()
+    const apiSecret = process.env.LIVEKIT_API_SECRET?.trim()
 
     if (!serverUrl || !apiKey || !apiSecret) {
         console.error('Faltan variables de entorno para LiveKit')
@@ -50,10 +50,16 @@ export async function POST(
             },
         })
 
+        if (!appointment) {
+            return NextResponse.json({ error: 'No tienes acceso a esta videollamada' }, { status: 404 })
+        }
+
+        const isProfessional = appointment.professionalId === profile.id
+        const isPatient = appointment.patientId === profile.id
+
         if (
-            !appointment ||
             appointment.patientId === appointment.professionalId ||
-            (appointment.patientId !== profile.id && appointment.professionalId !== profile.id) ||
+            (!isPatient && !isProfessional) ||
             appointment.status !== 'IN_PROGRESS' ||
             !appointment.startedAt
         ) {
@@ -83,9 +89,14 @@ export async function POST(
         }
 
         const roomName = getLiveKitRoomName(id)
+        const participantRole = isProfessional ? 'PROFESSIONAL' : 'PATIENT'
+        const participantIdentity = `${profile.id}-${participantRole}`
+        const participantName =
+            profile.fullName?.trim() || (isProfessional ? 'Profesional' : 'Paciente')
+
         const token = new AccessToken(apiKey, apiSecret, {
-            identity: profile.id,
-            name: profile.fullName,
+            identity: participantIdentity,
+            name: participantName,
             ttl: '1h',
         })
 
@@ -98,7 +109,13 @@ export async function POST(
         })
 
         return NextResponse.json(
-            { serverUrl, token: await token.toJwt(), startedAt: appointment.startedAt },
+            {
+                serverUrl,
+                token: await token.toJwt(),
+                startedAt: appointment.startedAt,
+                identity: participantIdentity,
+                role: participantRole,
+            },
             { headers: { 'Cache-Control': 'no-store' } }
         )
     } catch (error) {

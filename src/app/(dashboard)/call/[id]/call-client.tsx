@@ -1,10 +1,25 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { LiveKitRoom, VideoConference } from '@livekit/components-react'
+import {
+    ControlBar,
+    LayoutContextProvider,
+    LiveKitRoom,
+    ParticipantTile,
+    RoomAudioRenderer,
+    useTracks,
+} from '@livekit/components-react'
+import {
+    DisconnectReason,
+    MediaDeviceFailure,
+    RoomConnectOptions,
+    RoomOptions,
+    Track,
+    VideoPresets,
+} from 'livekit-client'
 import { completeAppointment, startAppointmentSession } from '@/actions/appointments'
-import { Clock, Loader2, PhoneOff, Shield } from 'lucide-react'
+import { AlertTriangle, Clock, Loader2, PhoneOff, Shield } from 'lucide-react'
 
 interface CallClientProps {
     appointment: {
@@ -37,16 +52,201 @@ interface LiveKitCredentials {
     startedAt: string | null
 }
 
+const LIVEKIT_ROOM_OPTIONS: RoomOptions = {
+    adaptiveStream: true,
+    dynacast: true,
+    stopLocalTrackOnUnpublish: true,
+    publishDefaults: {
+        simulcast: true,
+        videoEncoding: VideoPresets.h540.encoding,
+        screenShareEncoding: VideoPresets.h720.encoding,
+    },
+    videoCaptureDefaults: {
+        resolution: VideoPresets.h540.resolution,
+    },
+    audioCaptureDefaults: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+    },
+}
+
+const LIVEKIT_CONNECT_OPTIONS: RoomConnectOptions = {
+    autoSubscribe: true,
+    maxRetries: 3,
+    peerConnectionTimeout: 20000,
+}
+
+/**
+ * Temporizador aislado para evitar que el tick de 1 segundo re-renderice <LiveKitRoom>.
+ */
+const SessionCountdownTimer = memo(function SessionCountdownTimer({
+    durationMinutes,
+    startedAt,
+    isActive,
+    onTimeExpired,
+}: {
+    durationMinutes: number
+    startedAt: Date | string | null
+    isActive: boolean
+    onTimeExpired: () => void
+}) {
+    const [secondsLeft, setSecondsLeft] = useState(durationMinutes * 60)
+    const expiredFiredRef = useRef(false)
+    const onTimeExpiredRef = useRef(onTimeExpired)
+
+    useEffect(() => {
+        onTimeExpiredRef.current = onTimeExpired
+    }, [onTimeExpired])
+
+    useEffect(() => {
+        if (!isActive || !startedAt) return
+
+        const startMs = new Date(startedAt).getTime()
+        if (!Number.isFinite(startMs)) return
+
+        const updateTimer = () => {
+            const elapsedSeconds = Math.floor((Date.now() - startMs) / 1000)
+            const remaining = Math.max(0, durationMinutes * 60 - elapsedSeconds)
+            setSecondsLeft(remaining)
+
+            if (remaining === 0 && !expiredFiredRef.current) {
+                expiredFiredRef.current = true
+                onTimeExpiredRef.current()
+            }
+        }
+
+        updateTimer()
+        const timer = setInterval(updateTimer, 1000)
+        return () => clearInterval(timer)
+    }, [durationMinutes, isActive, startedAt])
+
+    const mins = Math.floor(secondsLeft / 60)
+    const secs = secondsLeft % 60
+    const formattedTime = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
+
+    return (
+        <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-2 py-1.5 font-mono text-xs font-bold text-slate-200 sm:px-3">
+            <Clock className="h-4 w-4 text-emerald-400" />
+            <span>{formattedTime}</span>
+        </div>
+    )
+})
+
+const CAMERA_TRACK_SOURCES = [{ source: Track.Source.Camera, withPlaceholder: true }]
+const SCREEN_TRACK_SOURCES = [{ source: Track.Source.ScreenShare, withPlaceholder: false }]
+
+/**
+ * Mosaico de video estable: usa keys por participant.identity y nunca desmonta
+ * los tiles al mutear micrófono/cámara o variar la calidad de conexión.
+ */
+const ConsultationStage = memo(function ConsultationStage({
+    onMediaDeviceError,
+}: {
+    onMediaDeviceError: (msg: string) => void
+}) {
+    const cameraTracks = useTracks(CAMERA_TRACK_SOURCES, { onlySubscribed: false })
+    const screenTracks = useTracks(SCREEN_TRACK_SOURCES, { onlySubscribed: false })
+
+    // Garantizar 1 tile de cámara único y estable por participante
+    const uniqueCameraTracks = useMemo(() => {
+        const seen = new Set<string>()
+        const list = []
+        for (const trackRef of cameraTracks) {
+            const identity = trackRef.participant.identity
+            if (!seen.has(identity)) {
+                seen.add(identity)
+                list.push(trackRef)
+            }
+        }
+        return list
+    }, [cameraTracks])
+
+    const allTiles = useMemo(
+        () => [...screenTracks, ...uniqueCameraTracks],
+        [screenTracks, uniqueCameraTracks]
+    )
+
+    const gridColsClass =
+        allTiles.length <= 1
+            ? 'grid-cols-1'
+            : allTiles.length === 2
+            ? 'grid-cols-1 md:grid-cols-2'
+            : 'grid-cols-1 sm:grid-cols-2'
+
+    const handleControlDeviceError = useCallback(
+        (error: { source: Track.Source; error: Error }) => {
+            console.warn('Error de dispositivo en barra de controles:', error)
+            onMediaDeviceError(
+                'No se pudo acceder a la cámara o al micrófono. Verificá los permisos del navegador.'
+            )
+        },
+        [onMediaDeviceError]
+    )
+
+    return (
+        <LayoutContextProvider>
+            <div className="flex h-full min-h-[520px] flex-col justify-between bg-slate-900 sm:min-h-[600px]">
+                <div className={`grid flex-1 gap-3 p-3 ${gridColsClass}`}>
+                    {allTiles.map((trackRef) => {
+                        const tileKey =
+                            trackRef.source === Track.Source.ScreenShare
+                                ? `${trackRef.participant.identity}-screen`
+                                : trackRef.participant.identity
+
+                        return (
+                            <div
+                                key={tileKey}
+                                className="relative min-h-[240px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-950"
+                            >
+                                <ParticipantTile
+                                    trackRef={trackRef}
+                                    className="h-full w-full"
+                                />
+                            </div>
+                        )
+                    })}
+                </div>
+
+                <RoomAudioRenderer />
+
+                <div className="border-t border-slate-800 bg-slate-950/90 px-3 py-2">
+                    <ControlBar
+                        variation="minimal"
+                        controls={{
+                            microphone: true,
+                            camera: true,
+                            screenShare: true,
+                            chat: false,
+                            leave: false,
+                            settings: false,
+                        }}
+                        onDeviceError={handleControlDeviceError}
+                    />
+                </div>
+            </div>
+        </LayoutContextProvider>
+    )
+})
+
 export default function CallClient({ appointment, isProfessional }: CallClientProps) {
     const router = useRouter()
+    const routerRef = useRef(router)
+    useEffect(() => {
+        routerRef.current = router
+    }, [router])
+
     const [status, setStatus] = useState(appointment.status)
     const [credentials, setCredentials] = useState<LiveKitCredentials | null>(null)
     const [callError, setCallError] = useState<string | null>(null)
+    const [mediaWarning, setMediaWarning] = useState<string | null>(null)
     const [isEnding, setIsEnding] = useState(false)
     const [connectionAttempt, setConnectionAttempt] = useState(0)
     const [sessionStartedAt, setSessionStartedAt] = useState(appointment.startedAt)
-    const [secondsLeft, setSecondsLeft] = useState(appointment.durationMinutes * 60)
-    const completionInFlight = useRef(false)
+
+    const isEndingRef = useRef(false)
+    const completionInFlightRef = useRef(false)
+    const fetchedAttemptRef = useRef<number | null>(null)
 
     useEffect(() => {
         if (status !== 'ACCEPTED') return
@@ -74,17 +274,20 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
 
     useEffect(() => {
         if (status !== 'IN_PROGRESS') return
+        if (fetchedAttemptRef.current === connectionAttempt) return
 
+        fetchedAttemptRef.current = connectionAttempt
         let isCurrent = true
+
         fetch(`/api/appointments/${encodeURIComponent(appointment.id)}/livekit-token`, {
             method: 'POST',
             cache: 'no-store',
         })
             .then(async (response) => {
-                const result = await response.json() as LiveKitCredentials & { error?: string }
+                const result = (await response.json()) as LiveKitCredentials & { error?: string }
                 if (response.status === 410) {
-                    router.push('/appointments')
-                    router.refresh()
+                    routerRef.current.push('/appointments')
+                    routerRef.current.refresh()
                     return null
                 }
                 if (!response.ok) {
@@ -100,6 +303,7 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
             .catch((error: unknown) => {
                 if (!isCurrent) return
                 console.error('Error al obtener acceso a LiveKit:', error)
+                fetchedAttemptRef.current = null
                 setCallError(
                     error instanceof Error
                         ? error.message
@@ -110,58 +314,47 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
         return () => {
             isCurrent = false
         }
-    }, [appointment.id, connectionAttempt, router, status])
+    }, [appointment.id, connectionAttempt, status])
 
-    useEffect(() => {
-        if (status !== 'IN_PROGRESS' || !sessionStartedAt) return
+    const handleTimeExpired = useCallback(() => {
+        if (completionInFlightRef.current) return
 
-        const startedAt = new Date(sessionStartedAt).getTime()
-        const updateTimer = () => {
-            const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000)
-            setSecondsLeft(Math.max(0, appointment.durationMinutes * 60 - elapsedSeconds))
-        }
-
-        updateTimer()
-        const timer = setInterval(updateTimer, 1000)
-        return () => clearInterval(timer)
-    }, [appointment.durationMinutes, sessionStartedAt, status])
-
-    useEffect(() => {
-        if (
-            status !== 'IN_PROGRESS' ||
-            secondsLeft > 0 ||
-            !credentials ||
-            completionInFlight.current
-        ) {
-            return
-        }
-
-        completionInFlight.current = true
+        completionInFlightRef.current = true
+        isEndingRef.current = true
         setIsEnding(true)
+
         completeAppointment(appointment.id)
             .then((result) => {
                 if (!result.success) {
-                    setCallError(result.error || 'No se pudo finalizar la sesión al terminar el tiempo')
+                    completionInFlightRef.current = false
+                    isEndingRef.current = false
+                    setCallError(
+                        result.error || 'No se pudo finalizar la sesión al terminar el tiempo'
+                    )
                     setIsEnding(false)
                     return
                 }
-                router.push('/appointments')
-                router.refresh()
+                routerRef.current.push('/appointments')
+                routerRef.current.refresh()
             })
             .catch((error: unknown) => {
                 console.error('Error al finalizar la consulta por tiempo:', error)
+                completionInFlightRef.current = false
+                isEndingRef.current = false
                 setCallError('No se pudo finalizar la sesión al terminar el tiempo')
                 setIsEnding(false)
             })
-    }, [appointment.id, credentials, router, secondsLeft, status])
+    }, [appointment.id])
 
     const handleEndCall = async () => {
         if (!confirm('¿Estás seguro de que deseas finalizar la sesión de consulta?')) return
+        isEndingRef.current = true
         setIsEnding(true)
 
         try {
             const result = await completeAppointment(appointment.id)
             if (!result.success) {
+                isEndingRef.current = false
                 setCallError(result.error || 'No se pudo finalizar la sesión')
                 setIsEnding(false)
                 return
@@ -170,10 +363,67 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
             router.refresh()
         } catch (error) {
             console.error('Error al finalizar la consulta:', error)
+            isEndingRef.current = false
             setCallError('No se pudo finalizar la sesión. Inténtalo nuevamente.')
             setIsEnding(false)
         }
     }
+
+    // Callbacks estables para que useLiveKitRoom nunca dispare room.connect() en re-renders
+    const handleLiveKitConnected = useCallback(() => {
+        setCallError(null)
+    }, [])
+
+    const handleLiveKitError = useCallback((error: Error) => {
+        console.warn('Evento de error en LiveKit:', error)
+        const message = error?.message?.toLowerCase() || ''
+        if (
+            message.includes('permission') ||
+            message.includes('notallowed') ||
+            message.includes('notfound') ||
+            message.includes('device')
+        ) {
+            setMediaWarning(
+                'No pudimos iniciar tu cámara o micrófono. Verificá los permisos del navegador.'
+            )
+            return
+        }
+        setMediaWarning('Inconveniente temporal de red o medios. Intentando mantener la conexión...')
+    }, [])
+
+    const handleMediaDeviceFailure = useCallback((failure?: MediaDeviceFailure) => {
+        console.warn('Fallo de dispositivo multimedia:', failure)
+        setMediaWarning(
+            'No se pudo acceder a tu cámara o micrófono. Revisá los permisos del navegador para activarlos.'
+        )
+    }, [])
+
+    const handleLiveKitDisconnected = useCallback((reason?: DisconnectReason) => {
+        if (isEndingRef.current || reason === DisconnectReason.CLIENT_INITIATED) {
+            return
+        }
+
+        if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+            setCredentials(null)
+            setCallError(
+                'Se detectó otra pestaña o dispositivo conectado con tu usuario. Cerrá la otra ventana y reintentá.'
+            )
+            return
+        }
+
+        if (reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.ROOM_CLOSED) {
+            setCredentials(null)
+            setCallError('La sala de consulta fue cerrada.')
+            return
+        }
+
+        setCredentials(null)
+        setCallError('La conexión de video se interrumpió. Podés reintentar la conexión.')
+    }, [])
+
+    const handleControlDeviceError = useCallback((msg: string) => {
+        setMediaWarning(msg)
+    }, [])
 
     const otherPartyName = isProfessional
         ? appointment.patient.fullName
@@ -181,9 +431,6 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
     const otherPartyRole = isProfessional
         ? 'Paciente'
         : appointment.professional?.professionalProfile?.specialty || 'Especialista'
-    const mins = Math.floor(secondsLeft / 60)
-    const secs = secondsLeft % 60
-    const formattedTime = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
 
     return (
         <main className="call-page min-h-[calc(100vh-4rem)] p-2 font-sans text-white sm:p-4 md:p-6">
@@ -192,6 +439,25 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
                     <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
                         {callError}
                     </p>
+                )}
+
+                {mediaWarning && (
+                    <div
+                        role="status"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+                    >
+                        <div className="flex items-center gap-2">
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                            <span>{mediaWarning}</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setMediaWarning(null)}
+                            className="shrink-0 font-semibold text-amber-300 underline underline-offset-2 hover:text-amber-100"
+                        >
+                            Ocultar
+                        </button>
+                    </div>
                 )}
 
                 <header className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-3 py-3 sm:px-6 sm:py-3.5">
@@ -208,10 +474,12 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-                        <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-2 py-1.5 font-mono text-xs font-bold text-slate-200 sm:px-3">
-                            <Clock className="h-4 w-4 text-emerald-400" />
-                            <span>{formattedTime}</span>
-                        </div>
+                        <SessionCountdownTimer
+                            durationMinutes={appointment.durationMinutes}
+                            startedAt={sessionStartedAt}
+                            isActive={status === 'IN_PROGRESS'}
+                            onTimeExpired={handleTimeExpired}
+                        />
                         <div className="hidden items-center gap-1 text-[11px] text-slate-400 lg:flex">
                             <Shield className="h-3.5 w-3.5 text-emerald-400" />
                             <span>Conexión segura</span>
@@ -226,24 +494,16 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
                         connect
                         audio
                         video
-                        onError={(error) => {
-                            console.error('Error de conexión de LiveKit:', error)
-                            setCallError('No se pudo acceder a la cámara o al micrófono. Revisa los permisos del navegador.')
-                            setCredentials(null)
-                        }}
-                        onMediaDeviceFailure={(failure) => {
-                            console.error('Falló el dispositivo multimedia:', failure)
-                            setCallError('No se pudo acceder a la cámara o al micrófono. Revisa los permisos del navegador.')
-                            setCredentials(null)
-                        }}
-                        onDisconnected={() => {
-                            setCredentials(null)
-                            setCallError('La conexión de video se interrumpió.')
-                        }}
+                        options={LIVEKIT_ROOM_OPTIONS}
+                        connectOptions={LIVEKIT_CONNECT_OPTIONS}
+                        onConnected={handleLiveKitConnected}
+                        onError={handleLiveKitError}
+                        onMediaDeviceFailure={handleMediaDeviceFailure}
+                        onDisconnected={handleLiveKitDisconnected}
                         className="min-h-[520px] flex-1 overflow-hidden rounded-2xl bg-slate-900 sm:min-h-[600px]"
                         data-lk-theme="default"
                     >
-                        <VideoConference />
+                        <ConsultationStage onMediaDeviceError={handleControlDeviceError} />
                     </LiveKitRoom>
                 ) : (
                     <div className="flex min-h-[520px] flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 text-center sm:min-h-[600px]">
@@ -254,6 +514,7 @@ export default function CallClient({ appointment, isProfessional }: CallClientPr
                                     type="button"
                                     onClick={() => {
                                         setCallError(null)
+                                        setMediaWarning(null)
                                         setConnectionAttempt((attempt) => attempt + 1)
                                     }}
                                     className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600"
