@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "transactions"
+ADD COLUMN IF NOT EXISTS "moneyReleaseDate" TIMESTAMP(3),
+ADD COLUMN IF NOT EXISTS "moneyReleaseStatus" TEXT,
+ADD COLUMN IF NOT EXISTS "mpProcessingFee" DECIMAL(10,2),
+ADD COLUMN IF NOT EXISTS "mpTaxWithholding" DECIMAL(10,2),
+ADD COLUMN IF NOT EXISTS "mpSyncedAt" TIMESTAMP(3);

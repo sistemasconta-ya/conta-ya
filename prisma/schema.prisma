@@ -164,6 +164,13 @@ model Transaction {
   provider         String        // Ej: "MERCADOPAGO" o "STRIPE"
   gatewayPaymentId String?
 
+  // Estado de liberación y desglose real de Mercado Pago
+  moneyReleaseDate   DateTime?
+  moneyReleaseStatus String?   // "pending" | "released"
+  mpProcessingFee    Decimal?  @db.Decimal(10, 2)
+  mpTaxWithholding   Decimal?  @db.Decimal(10, 2)
+  mpSyncedAt         DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

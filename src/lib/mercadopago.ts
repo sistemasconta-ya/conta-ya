@@ -168,25 +168,89 @@ export async function ensureValidProfessionalMpToken(
     }
 }
 
-interface MercadoPagoFeeDetail {
+export interface MercadoPagoFeeDetail {
     type?: string
     amount?: number
 }
 
-interface MercadoPagoPaymentResponse {
+export interface MercadoPagoChargeDetail {
+    type?: string
+    name?: string
+    amounts?: {
+        original?: number
+        refunded?: number
+    }
+}
+
+export interface MercadoPagoPaymentResponse {
     id: number | string
     status?: string
     status_detail?: string
     external_reference?: string | null
     transaction_amount?: number
+    money_release_date?: string | null
+    money_release_status?: string | null
     fee_details?: MercadoPagoFeeDetail[]
+    charges_details?: MercadoPagoChargeDetail[]
     transaction_details?: {
         net_received_amount?: number
         total_paid_amount?: number
     }
 }
 
-async function fetchMercadoPagoPayment(
+export function extractMercadoPagoPaymentDetails(payment: MercadoPagoPaymentResponse) {
+    const applicationFee = payment.fee_details
+        ?.filter((fee) => fee.type === 'application_fee')
+        .reduce((acc, fee) => acc + (Number(fee.amount) || 0), 0)
+
+    const mpProcessingFee = payment.fee_details
+        ?.filter((fee) => fee.type && fee.type !== 'application_fee')
+        .reduce((acc, fee) => acc + (Number(fee.amount) || 0), 0)
+
+    const mpTaxWithholding = payment.charges_details
+        ?.filter((charge) => charge.type === 'tax')
+        .reduce(
+            (acc, charge) =>
+                acc +
+                Math.max(
+                    0,
+                    (Number(charge.amounts?.original) || 0) -
+                        (Number(charge.amounts?.refunded) || 0)
+                ),
+            0
+        )
+
+    const parsedReleaseDate = payment.money_release_date
+        ? new Date(payment.money_release_date)
+        : null
+    const moneyReleaseDate =
+        parsedReleaseDate && !Number.isNaN(parsedReleaseDate.getTime())
+            ? parsedReleaseDate
+            : null
+
+    const moneyReleaseStatus = payment.money_release_status
+        ? String(payment.money_release_status).toLowerCase()
+        : null
+
+    return {
+        applicationFee:
+            typeof applicationFee === 'number' && applicationFee > 0
+                ? Math.round(applicationFee * 100) / 100
+                : null,
+        mpProcessingFee:
+            typeof mpProcessingFee === 'number' && mpProcessingFee > 0
+                ? Math.round(mpProcessingFee * 100) / 100
+                : 0,
+        mpTaxWithholding:
+            typeof mpTaxWithholding === 'number' && mpTaxWithholding > 0
+                ? Math.round(mpTaxWithholding * 100) / 100
+                : 0,
+        moneyReleaseDate,
+        moneyReleaseStatus,
+    }
+}
+
+export async function fetchMercadoPagoPayment(
     paymentId: string,
     token: string
 ): Promise<MercadoPagoPaymentResponse | null> {
@@ -329,15 +393,9 @@ export async function reconcileMercadoPagoPayment(
               })
 
     const split = calculateMarketplaceSplit(totalAmount, pricingConfig.platformFeePercentage)
+    const mpDetails = extractMercadoPagoPaymentDetails(payment)
 
-    const applicationFeeFromMp = payment.fee_details?.find(
-        (fee) => fee.type === 'application_fee'
-    )?.amount
-
-    const platformFee =
-        typeof applicationFeeFromMp === 'number' && applicationFeeFromMp > 0
-            ? Math.round(applicationFeeFromMp * 100) / 100
-            : split.marketplaceFee
+    const platformFee = mpDetails.applicationFee ?? split.marketplaceFee
 
     const netReceivedFromMp = payment.transaction_details?.net_received_amount
     const professionalPayout =
@@ -349,6 +407,8 @@ export async function reconcileMercadoPagoPayment(
 
     if (mpStatus === 'approved') {
         const nextAppointmentStatus = appointment.professionalId ? 'ACCEPTED' : 'SEARCHING'
+        const txStatus = mpDetails.moneyReleaseStatus === 'released' ? 'RELEASED' : 'ESCROW'
+        const syncedAt = new Date()
 
         await prisma.$transaction([
             prisma.transaction.upsert({
@@ -357,18 +417,28 @@ export async function reconcileMercadoPagoPayment(
                     amountTotal: totalAmount,
                     platformFee,
                     professionalPayout,
-                    status: 'ESCROW',
+                    status: txStatus,
                     provider: 'MERCADOPAGO',
                     gatewayPaymentId: String(payment.id),
+                    moneyReleaseDate: mpDetails.moneyReleaseDate,
+                    moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                    mpProcessingFee: mpDetails.mpProcessingFee,
+                    mpTaxWithholding: mpDetails.mpTaxWithholding,
+                    mpSyncedAt: syncedAt,
                 },
                 create: {
                     appointmentId,
                     amountTotal: totalAmount,
                     platformFee,
                     professionalPayout,
-                    status: 'ESCROW',
+                    status: txStatus,
                     provider: 'MERCADOPAGO',
                     gatewayPaymentId: String(payment.id),
+                    moneyReleaseDate: mpDetails.moneyReleaseDate,
+                    moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                    mpProcessingFee: mpDetails.mpProcessingFee,
+                    mpTaxWithholding: mpDetails.mpTaxWithholding,
+                    mpSyncedAt: syncedAt,
                 },
             }),
             prisma.appointment.updateMany({

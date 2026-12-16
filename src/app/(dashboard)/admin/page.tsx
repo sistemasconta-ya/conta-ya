@@ -4,17 +4,26 @@ import { ShieldAlert, ArrowLeft } from 'lucide-react'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUserAdminStatus } from '@/lib/admin'
 import { getPlatformPricingConfig } from '@/lib/pricing-server'
+import { getAdminSettlements } from '@/lib/settlements'
 import { resolveSessionPrice } from '@/lib/pricing'
 import AdminTariffsClient from './admin-client'
 
 export const dynamic = 'force-dynamic'
 
-export default async function SuperAdminPage() {
+interface SuperAdminPageProps {
+    searchParams: Promise<{ tab?: string | string[] }>
+}
+
+export default async function SuperAdminPage({ searchParams }: SuperAdminPageProps) {
     const { userId, profile, isSuperAdmin } = await getCurrentUserAdminStatus()
 
     if (!userId) {
         redirect('/sign-in')
     }
+
+    const params = await searchParams
+    const tabParam = Array.isArray(params.tab) ? params.tab[0] : params.tab
+    const initialTab = tabParam === 'settlements' ? 'settlements' : 'tariffs'
 
     if (!isSuperAdmin) {
         return (
@@ -39,7 +48,7 @@ export default async function SuperAdminPage() {
         )
     }
 
-    const [pricingConfig, professionals] = await Promise.all([
+    const [pricingConfig, professionals, settlementsData] = await Promise.all([
         getPlatformPricingConfig(),
         prisma.professionalProfile.findMany({
             include: {
@@ -57,6 +66,7 @@ export default async function SuperAdminPage() {
                 { createdAt: 'desc' },
             ],
         }),
+        getAdminSettlements({ forceSync: false }),
     ])
 
     const serializedProfessionals = professionals.map((pro) => ({
@@ -82,6 +92,9 @@ export default async function SuperAdminPage() {
             initialGlobalRate={pricingConfig.defaultSessionRate}
             initialPlatformFeePct={pricingConfig.platformFeePercentage}
             professionals={serializedProfessionals}
+            initialSettlements={settlementsData.settlements}
+            initialSettlementsSummary={settlementsData.summary}
+            initialTab={initialTab}
         />
     )
 }

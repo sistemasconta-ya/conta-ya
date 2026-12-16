@@ -17,13 +17,16 @@ import {
     SlidersHorizontal,
     UserCheck,
     Users,
+    Wallet,
 } from 'lucide-react'
 import {
     updateGlobalPricingAction,
     updateProfessionalRateAction,
 } from '@/actions/admin'
 import { calculateMarketplaceSplit } from '@/lib/pricing'
+import type { AdminSettlementItem, AdminSettlementsSummary } from '@/lib/settlements'
 import { formatCurrency } from '@/lib/utils'
+import SettlementsTab from './settlements-tab'
 
 export interface AdminProfessionalRow {
     id: string
@@ -44,14 +47,21 @@ interface AdminTariffsClientProps {
     initialGlobalRate: number
     initialPlatformFeePct: number
     professionals: AdminProfessionalRow[]
+    initialSettlements: AdminSettlementItem[]
+    initialSettlementsSummary: AdminSettlementsSummary
+    initialTab?: 'tariffs' | 'settlements'
 }
 
 export default function AdminTariffsClient({
     initialGlobalRate,
     initialPlatformFeePct,
     professionals,
+    initialSettlements,
+    initialSettlementsSummary,
+    initialTab = 'tariffs',
 }: AdminTariffsClientProps) {
     const router = useRouter()
+    const [activeTab, setActiveTab] = useState<'tariffs' | 'settlements'>(initialTab)
 
     // Estado de configuración global
     const [globalRateInput, setGlobalRateInput] = useState(String(initialGlobalRate))
@@ -251,10 +261,10 @@ export default function AdminTariffsClient({
                             </div>
                             <div>
                                 <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                                    Panel Super Admin · Tarifas
+                                    Panel Super Admin
                                 </h1>
                                 <p className="text-xs text-slate-500">
-                                    Administrá la tarifa global de Conta YA!, la comisión del marketplace y excepciones por profesional.
+                                    Gestioná tarifas de Conta YA!, split del marketplace y liquidaciones en Mercado Pago.
                                 </p>
                             </div>
                         </div>
@@ -265,7 +275,54 @@ export default function AdminTariffsClient({
                     </div>
                 </header>
 
-                {/* Resumen KPIs */}
+                {/* Pestañas principales de /admin */}
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4">
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('tariffs')}
+                        className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                            activeTab === 'tariffs'
+                                ? 'bg-emerald-900 text-white shadow-sm'
+                                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                        }`}
+                    >
+                        <SlidersHorizontal className="w-4 h-4" />
+                        Tarifas Globales y Profesionales
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('settlements')}
+                        className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                            activeTab === 'settlements'
+                                ? 'bg-emerald-900 text-white shadow-sm'
+                                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                        }`}
+                    >
+                        <Wallet className="w-4 h-4" />
+                        Liquidaciones / Ingresos
+                        {initialSettlementsSummary.pendingCount > 0 && (
+                            <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                    activeTab === 'settlements'
+                                        ? 'bg-amber-400 text-slate-950'
+                                        : 'bg-amber-100 text-amber-900'
+                                }`}
+                            >
+                                {initialSettlementsSummary.pendingCount} por liberar
+                            </span>
+                        )}
+                    </button>
+                </div>
+
+                {activeTab === 'settlements' ? (
+                    <SettlementsTab
+                        initialSettlements={initialSettlements}
+                        initialSummary={initialSettlementsSummary}
+                    />
+                ) : (
+                    <>
+                        {/* Resumen KPIs */}
                 <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
                         <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
@@ -595,6 +652,8 @@ export default function AdminTariffsClient({
                         </div>
                     )}
                 </section>
+                    </>
+                )}
             </div>
         </main>
     )
