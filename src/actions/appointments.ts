@@ -179,7 +179,14 @@ export async function startAppointmentSession(
 
         const appointment = await prisma.appointment.findUnique({
             where: { id: appointmentId },
-            select: { patientId: true, professionalId: true, status: true },
+            select: {
+                patientId: true,
+                professionalId: true,
+                status: true,
+                startedAt: true,
+                endsAt: true,
+                durationMinutes: true,
+            },
         })
 
         if (!appointment) {
@@ -195,6 +202,16 @@ export async function startAppointmentSession(
         }
 
         if (appointment.status === 'IN_PROGRESS') {
+            if (!appointment.endsAt && appointment.startedAt) {
+                await prisma.appointment.update({
+                    where: { id: appointmentId },
+                    data: {
+                        endsAt: new Date(
+                            appointment.startedAt.getTime() + appointment.durationMinutes * 60_000
+                        ),
+                    },
+                })
+            }
             return { success: true, appointmentId }
         }
 
@@ -205,6 +222,9 @@ export async function startAppointmentSession(
         if (!canStart) {
             return { error: 'La cita debe estar confirmada antes de iniciar la sesión' }
         }
+
+        const now = new Date()
+        const initialEndsAt = new Date(now.getTime() + appointment.durationMinutes * 60_000)
 
         const result = await prisma.appointment.updateMany({
             where: {
@@ -218,7 +238,8 @@ export async function startAppointmentSession(
             },
             data: {
                 status: 'IN_PROGRESS',
-                startedAt: new Date(),
+                startedAt: now,
+                endsAt: initialEndsAt,
             },
         })
 
@@ -292,6 +313,7 @@ export async function completeAppointment(
             data: {
                 status: 'COMPLETED',
                 endedAt: new Date(),
+                extensionPendingUntil: null,
             },
         })
 

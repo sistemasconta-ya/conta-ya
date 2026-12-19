@@ -2,6 +2,7 @@ import { auth } from '@clerk/nextjs/server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { reconcileMercadoPagoPayment } from '@/lib/mercadopago'
+import { getAppointmentEffectiveEndsAt } from '@/lib/pricing'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,7 +36,13 @@ export async function GET(
             professionalId: true,
             status: true,
             startedAt: true,
-            transaction: {
+            endsAt: true,
+            durationMinutes: true,
+            extensionCount: true,
+            extensionPendingUntil: true,
+            transactions: {
+                orderBy: { createdAt: 'desc' },
+                take: 1,
                 select: {
                     status: true,
                 },
@@ -60,7 +67,13 @@ export async function GET(
                 professionalId: true,
                 status: true,
                 startedAt: true,
-                transaction: {
+                endsAt: true,
+                durationMinutes: true,
+                extensionCount: true,
+                extensionPendingUntil: true,
+                transactions: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 1,
                     select: {
                         status: true,
                     },
@@ -73,11 +86,17 @@ export async function GET(
         return NextResponse.json({ error: 'Consulta no encontrada' }, { status: 404 })
     }
 
+    const effectiveEndsAt = getAppointmentEffectiveEndsAt(appointment)
+
     return NextResponse.json(
         {
             status: appointment.status,
             startedAt: appointment.startedAt,
-            transactionStatus: appointment.transaction?.status ?? null,
+            endsAt: effectiveEndsAt,
+            durationMinutes: appointment.durationMinutes,
+            extensionCount: appointment.extensionCount,
+            extensionPendingUntil: appointment.extensionPendingUntil,
+            transactionStatus: appointment.transactions[0]?.status ?? null,
         },
         { headers: { 'Cache-Control': 'no-store' } }
     )

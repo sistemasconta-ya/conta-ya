@@ -2,6 +2,12 @@ import { auth } from '@clerk/nextjs/server'
 import { redirect, notFound } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import { reconcileMercadoPagoPayment } from '@/lib/mercadopago'
+import {
+    getAppointmentEffectiveEndsAt,
+    resolveExtensionPrice,
+    resolveSessionPrice,
+} from '@/lib/pricing'
+import { getPlatformPricingConfig } from '@/lib/pricing-server'
 import CallClient from './call-client'
 import PaymentVerificationWaiter from './payment-waiter'
 import Link from 'next/link'
@@ -123,5 +129,54 @@ export default async function CallPage({ params, searchParams }: CallPageProps) 
         redirect('/appointments')
     }
 
-    return <CallClient appointment={appointment} isProfessional={isProfessional} />
+    const pricingConfig = await getPlatformPricingConfig()
+    const baseSessionPrice = resolveSessionPrice(
+        appointment.professional?.professionalProfile?.hourlyRate,
+        {
+            usesGlobalRate: appointment.professional?.professionalProfile?.usesGlobalRate,
+            globalRate: pricingConfig.defaultSessionRate,
+        }
+    )
+    const extensionPrice = resolveExtensionPrice(baseSessionPrice)
+    const effectiveEndsAt = getAppointmentEffectiveEndsAt(appointment)
+
+    const serializedAppointment = {
+        id: appointment.id,
+        status: appointment.status,
+        startedAt: appointment.startedAt ? appointment.startedAt.toISOString() : null,
+        endsAt: effectiveEndsAt ? effectiveEndsAt.toISOString() : null,
+        durationMinutes: appointment.durationMinutes,
+        extensionCount: appointment.extensionCount,
+        extensionPendingUntil: appointment.extensionPendingUntil
+            ? appointment.extensionPendingUntil.toISOString()
+            : null,
+        patient: {
+            id: appointment.patient.id,
+            fullName: appointment.patient.fullName,
+            email: appointment.patient.email,
+            avatarUrl: appointment.patient.avatarUrl,
+        },
+        professional: appointment.professional
+            ? {
+                  id: appointment.professional.id,
+                  fullName: appointment.professional.fullName,
+                  email: appointment.professional.email,
+                  professionalProfile: appointment.professional.professionalProfile
+                      ? {
+                            specialty: appointment.professional.professionalProfile.specialty,
+                            licenseNumber:
+                                appointment.professional.professionalProfile.licenseNumber,
+                        }
+                      : null,
+              }
+            : null,
+    }
+
+    return (
+        <CallClient
+            appointment={serializedAppointment}
+            isProfessional={isProfessional}
+            extensionPrice={extensionPrice}
+        />
+    )
 }

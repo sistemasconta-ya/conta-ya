@@ -295,14 +295,23 @@ export default function SettlementsTab({
                                             </td>
 
                                             <td className="py-4 pr-4 align-top">
-                                                <p className="font-bold text-slate-900">
-                                                    {item.professionalName}
-                                                    <span className="ml-1.5 text-[10px] font-medium text-slate-500">
-                                                        ({item.professionalSpecialty})
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <p className="font-bold text-slate-900">
+                                                        {item.professionalName}
+                                                    </p>
+                                                    <span
+                                                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                                            item.type === 'EXTENSION'
+                                                                ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                                                        }`}
+                                                    >
+                                                        {item.type === 'EXTENSION' ? 'Extensión +20m' : 'Sesión inicial'}
                                                     </span>
-                                                </p>
+                                                </div>
                                                 <p className="mt-0.5 text-[11px] text-slate-500">
-                                                    Consultante: <span className="font-medium text-slate-700">{item.patientName}</span>
+                                                    {item.professionalSpecialty} · Consultante:{' '}
+                                                    <span className="font-medium text-slate-700">{item.patientName}</span>
                                                 </p>
                                             </td>
 

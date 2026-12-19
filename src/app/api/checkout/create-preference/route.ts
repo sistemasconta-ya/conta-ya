@@ -121,6 +121,10 @@ export async function POST(request: Request) {
             },
             ...(browserUrl.startsWith('https://') ? { auto_return: 'approved' } : {}),
             external_reference: appointment.id,
+            metadata: {
+                appointment_id: appointment.id,
+                payment_type: 'INITIAL',
+            },
             notification_url: `${appUrl}/api/webhooks/mercadopago`,
             statement_descriptor: 'CONTA YA!',
         }
@@ -146,27 +150,42 @@ export async function POST(request: Request) {
 
         const preferenceData = await mpResponse.json()
 
-        // Crear o actualizar registro de transacción en estado PENDING
-        await prisma.transaction.upsert({
-            where: { appointmentId: appointment.id },
-            update: {
-                amountTotal: totalAmount,
-                platformFee: marketplaceFee,
-                professionalPayout: professionalGrossPayout,
-                status: 'PENDING',
-                provider: 'MERCADOPAGO',
-                gatewayPaymentId: preferenceData.id,
-            },
-            create: {
+        // Crear o actualizar registro de transacción INITIAL en estado PENDING
+        const existingInitialTx = await prisma.transaction.findFirst({
+            where: {
                 appointmentId: appointment.id,
-                amountTotal: totalAmount,
-                platformFee: marketplaceFee,
-                professionalPayout: professionalGrossPayout,
+                type: 'INITIAL',
                 status: 'PENDING',
-                provider: 'MERCADOPAGO',
-                gatewayPaymentId: preferenceData.id,
             },
+            select: { id: true },
         })
+
+        if (existingInitialTx) {
+            await prisma.transaction.update({
+                where: { id: existingInitialTx.id },
+                data: {
+                    amountTotal: totalAmount,
+                    platformFee: marketplaceFee,
+                    professionalPayout: professionalGrossPayout,
+                    status: 'PENDING',
+                    provider: 'MERCADOPAGO',
+                    gatewayPaymentId: preferenceData.id,
+                },
+            })
+        } else {
+            await prisma.transaction.create({
+                data: {
+                    appointmentId: appointment.id,
+                    type: 'INITIAL',
+                    amountTotal: totalAmount,
+                    platformFee: marketplaceFee,
+                    professionalPayout: professionalGrossPayout,
+                    status: 'PENDING',
+                    provider: 'MERCADOPAGO',
+                    gatewayPaymentId: preferenceData.id,
+                },
+            })
+        }
 
         return NextResponse.json({
             preferenceId: preferenceData.id,

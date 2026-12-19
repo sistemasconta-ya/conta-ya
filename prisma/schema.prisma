@@ -42,6 +42,11 @@ enum PaymentStatus {
   FAILED
 }
 
+enum TransactionType {
+  INITIAL
+  EXTENSION
+}
+
 // --------------------------------------
 // MODELOS DE USUARIOS Y PERFILES
 // --------------------------------------
@@ -128,10 +133,13 @@ model Appointment {
   status AppointmentStatus @default(PENDING_PAYMENT)
 
   // Control de Tiempos y Duración
-  scheduledAt     DateTime?
-  startedAt       DateTime?
-  endedAt         DateTime?
-  durationMinutes Int       @default(30)
+  scheduledAt           DateTime?
+  startedAt             DateTime?
+  endedAt               DateTime?
+  endsAt                DateTime?
+  durationMinutes       Int       @default(30)
+  extensionCount        Int       @default(0)
+  extensionPendingUntil DateTime?
 
   // Videollamada (Daily / Agora / LiveKit)
   roomUrl          String?
@@ -141,8 +149,8 @@ model Appointment {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  transaction Transaction?
-  review      Review?
+  transactions Transaction[]
+  review       Review?
 
   @@map("appointments")
 }
@@ -153,12 +161,13 @@ model Appointment {
 
 model Transaction {
   id            String      @id @default(uuid())
-  appointmentId String      @unique
+  appointmentId String
   appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
 
-  amountTotal        Decimal @db.Decimal(10, 2)
-  platformFee        Decimal @db.Decimal(10, 2)
-  professionalPayout Decimal @db.Decimal(10, 2)
+  type               TransactionType @default(INITIAL)
+  amountTotal        Decimal         @db.Decimal(10, 2)
+  platformFee        Decimal         @db.Decimal(10, 2)
+  professionalPayout Decimal         @db.Decimal(10, 2)
 
   status           PaymentStatus @default(PENDING)
   provider         String        // Ej: "MERCADOPAGO" o "STRIPE"
@@ -174,6 +183,8 @@ model Transaction {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([appointmentId])
+  @@index([gatewayPaymentId])
   @@map("transactions")
 }
 

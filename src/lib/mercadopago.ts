@@ -1,5 +1,11 @@
 import { prisma } from '@/lib/prisma'
-import { calculateMarketplaceSplit, resolveSessionPrice } from '@/lib/pricing'
+import {
+    calculateMarketplaceSplit,
+    EXTENSION_DURATION_MINUTES,
+    getAppointmentEffectiveEndsAt,
+    resolveExtensionPrice,
+    resolveSessionPrice,
+} from '@/lib/pricing'
 import { getPlatformPricingConfig } from '@/lib/pricing-server'
 
 /**
@@ -187,6 +193,11 @@ export interface MercadoPagoPaymentResponse {
     status?: string
     status_detail?: string
     external_reference?: string | null
+    metadata?: {
+        appointment_id?: string
+        payment_type?: string
+        transaction_id?: string
+    } | null
     transaction_amount?: number
     money_release_date?: string | null
     money_release_status?: string | null
@@ -275,17 +286,21 @@ export interface ReconcilePaymentResult {
     ok: boolean
     appointmentId?: string
     mpStatus?: string
+    paymentType?: 'INITIAL' | 'EXTENSION'
+    alreadyProcessed?: boolean
     reason?: string
 }
 
 /**
  * Consulta un pago en Mercado Pago y sincroniza Transaction y Appointment de forma idempotente.
+ * Soporta tanto el pago inicial (INITIAL) como extensiones de sesión (EXTENSION, +20 minutos).
  */
 export async function reconcileMercadoPagoPayment(
     paymentId: string,
     options?: {
         collectorMpUserId?: string | null
         appointmentIdHint?: string | null
+        paymentTypeHint?: 'INITIAL' | 'EXTENSION'
     }
 ): Promise<ReconcilePaymentResult> {
     const cleanPaymentId = String(paymentId).trim()
@@ -356,7 +371,27 @@ export async function reconcileMercadoPagoPayment(
         return { ok: false, reason: 'payment_not_found_or_unauthorized' }
     }
 
-    const appointmentId = payment.external_reference || options?.appointmentIdHint
+    const externalRef = payment.external_reference || ''
+    let paymentType: 'INITIAL' | 'EXTENSION' = options?.paymentTypeHint || 'INITIAL'
+    let appointmentId = options?.appointmentIdHint || ''
+    let extensionTxIdHint: string | null = payment.metadata?.transaction_id || null
+
+    if (externalRef.startsWith('ext:')) {
+        const parts = externalRef.split(':')
+        paymentType = 'EXTENSION'
+        if (parts[1]) appointmentId = parts[1]
+        if (parts[2]) extensionTxIdHint = parts[2]
+    } else {
+        if (payment.metadata?.payment_type === 'EXTENSION') {
+            paymentType = 'EXTENSION'
+        }
+        if (externalRef) {
+            appointmentId = externalRef
+        } else if (payment.metadata?.appointment_id) {
+            appointmentId = payment.metadata.appointment_id
+        }
+    }
+
     if (!appointmentId) {
         return { ok: false, mpStatus: payment.status, reason: 'missing_external_reference' }
     }
@@ -374,7 +409,6 @@ export async function reconcileMercadoPagoPayment(
                     },
                 },
             },
-            transaction: true,
         },
     })
 
@@ -383,14 +417,17 @@ export async function reconcileMercadoPagoPayment(
     }
 
     const pricingConfig = await getPlatformPricingConfig()
+    const baseSessionPrice = resolveSessionPrice(appointment.professional?.professionalProfile?.hourlyRate, {
+        usesGlobalRate: appointment.professional?.professionalProfile?.usesGlobalRate,
+        globalRate: pricingConfig.defaultSessionRate,
+    })
 
     const totalAmount =
         typeof payment.transaction_amount === 'number' && payment.transaction_amount > 0
             ? Math.round(payment.transaction_amount * 100) / 100
-            : resolveSessionPrice(appointment.professional?.professionalProfile?.hourlyRate, {
-                  usesGlobalRate: appointment.professional?.professionalProfile?.usesGlobalRate,
-                  globalRate: pricingConfig.defaultSessionRate,
-              })
+            : paymentType === 'EXTENSION'
+            ? resolveExtensionPrice(baseSessionPrice)
+            : baseSessionPrice
 
     const split = calculateMarketplaceSplit(totalAmount, pricingConfig.platformFeePercentage)
     const mpDetails = extractMercadoPagoPaymentDetails(payment)
@@ -404,44 +441,185 @@ export async function reconcileMercadoPagoPayment(
             : split.professionalGrossPayout
 
     const mpStatus = payment.status || 'unknown'
+    const mpPaymentIdStr = String(payment.id)
 
     if (mpStatus === 'approved') {
-        const nextAppointmentStatus = appointment.professionalId ? 'ACCEPTED' : 'SEARCHING'
         const txStatus = mpDetails.moneyReleaseStatus === 'released' ? 'RELEASED' : 'ESCROW'
         const syncedAt = new Date()
 
-        await prisma.$transaction([
-            prisma.transaction.upsert({
-                where: { appointmentId },
-                update: {
-                    amountTotal: totalAmount,
-                    platformFee,
-                    professionalPayout,
-                    status: txStatus,
-                    provider: 'MERCADOPAGO',
-                    gatewayPaymentId: String(payment.id),
-                    moneyReleaseDate: mpDetails.moneyReleaseDate,
-                    moneyReleaseStatus: mpDetails.moneyReleaseStatus,
-                    mpProcessingFee: mpDetails.mpProcessingFee,
-                    mpTaxWithholding: mpDetails.mpTaxWithholding,
-                    mpSyncedAt: syncedAt,
+        if (paymentType === 'EXTENSION') {
+            const extensionResult = await prisma.$transaction(async (tx) => {
+                // Idempotencia: verificar si este paymentId de MP o esta tx de extensión ya fue acreditada
+                const alreadyByGateway = await tx.transaction.findFirst({
+                    where: {
+                        gatewayPaymentId: mpPaymentIdStr,
+                        status: { in: ['ESCROW', 'RELEASED'] },
+                    },
+                    select: { id: true },
+                })
+
+                if (alreadyByGateway) {
+                    await tx.transaction.update({
+                        where: { id: alreadyByGateway.id },
+                        data: {
+                            status: txStatus,
+                            moneyReleaseDate: mpDetails.moneyReleaseDate,
+                            moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                            mpProcessingFee: mpDetails.mpProcessingFee,
+                            mpTaxWithholding: mpDetails.mpTaxWithholding,
+                            mpSyncedAt: syncedAt,
+                        },
+                    })
+                    return { alreadyProcessed: true }
+                }
+
+                const pendingTarget = extensionTxIdHint
+                    ? await tx.transaction.findUnique({
+                          where: { id: extensionTxIdHint },
+                          select: { id: true, status: true },
+                      })
+                    : await tx.transaction.findFirst({
+                          where: {
+                              appointmentId,
+                              type: 'EXTENSION',
+                              status: 'PENDING',
+                          },
+                          orderBy: { createdAt: 'desc' },
+                          select: { id: true, status: true },
+                      })
+
+                if (pendingTarget && ['ESCROW', 'RELEASED'].includes(pendingTarget.status)) {
+                    return { alreadyProcessed: true }
+                }
+
+                if (pendingTarget) {
+                    await tx.transaction.update({
+                        where: { id: pendingTarget.id },
+                        data: {
+                            amountTotal: totalAmount,
+                            platformFee,
+                            professionalPayout,
+                            status: txStatus,
+                            provider: 'MERCADOPAGO',
+                            gatewayPaymentId: mpPaymentIdStr,
+                            moneyReleaseDate: mpDetails.moneyReleaseDate,
+                            moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                            mpProcessingFee: mpDetails.mpProcessingFee,
+                            mpTaxWithholding: mpDetails.mpTaxWithholding,
+                            mpSyncedAt: syncedAt,
+                        },
+                    })
+                } else {
+                    await tx.transaction.create({
+                        data: {
+                            appointmentId,
+                            type: 'EXTENSION',
+                            amountTotal: totalAmount,
+                            platformFee,
+                            professionalPayout,
+                            status: txStatus,
+                            provider: 'MERCADOPAGO',
+                            gatewayPaymentId: mpPaymentIdStr,
+                            moneyReleaseDate: mpDetails.moneyReleaseDate,
+                            moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                            mpProcessingFee: mpDetails.mpProcessingFee,
+                            mpTaxWithholding: mpDetails.mpTaxWithholding,
+                            mpSyncedAt: syncedAt,
+                        },
+                    })
+                }
+
+                const currentAppt = await tx.appointment.findUnique({
+                    where: { id: appointmentId },
+                    select: {
+                        startedAt: true,
+                        endsAt: true,
+                        durationMinutes: true,
+                    },
+                })
+
+                const currentEndsAtMs =
+                    (currentAppt ? getAppointmentEffectiveEndsAt(currentAppt)?.getTime() : null) ??
+                    Date.now()
+                const newEndsAt = new Date(
+                    Math.max(currentEndsAtMs, Date.now()) + EXTENSION_DURATION_MINUTES * 60_000
+                )
+
+                await tx.appointment.update({
+                    where: { id: appointmentId },
+                    data: {
+                        endsAt: newEndsAt,
+                        durationMinutes: { increment: EXTENSION_DURATION_MINUTES },
+                        extensionCount: { increment: 1 },
+                        extensionPendingUntil: null,
+                    },
+                })
+
+                return { alreadyProcessed: false }
+            })
+
+            return {
+                ok: true,
+                appointmentId,
+                mpStatus,
+                paymentType: 'EXTENSION',
+                alreadyProcessed: extensionResult.alreadyProcessed,
+            }
+        }
+
+        // Pago INITIAL
+        const nextAppointmentStatus = appointment.professionalId ? 'ACCEPTED' : 'SEARCHING'
+
+        await prisma.$transaction(async (tx) => {
+            const existingInitial = await tx.transaction.findFirst({
+                where: {
+                    OR: [
+                        { gatewayPaymentId: mpPaymentIdStr },
+                        { appointmentId, type: 'INITIAL' },
+                    ],
                 },
-                create: {
-                    appointmentId,
-                    amountTotal: totalAmount,
-                    platformFee,
-                    professionalPayout,
-                    status: txStatus,
-                    provider: 'MERCADOPAGO',
-                    gatewayPaymentId: String(payment.id),
-                    moneyReleaseDate: mpDetails.moneyReleaseDate,
-                    moneyReleaseStatus: mpDetails.moneyReleaseStatus,
-                    mpProcessingFee: mpDetails.mpProcessingFee,
-                    mpTaxWithholding: mpDetails.mpTaxWithholding,
-                    mpSyncedAt: syncedAt,
-                },
-            }),
-            prisma.appointment.updateMany({
+                orderBy: { createdAt: 'desc' },
+                select: { id: true },
+            })
+
+            if (existingInitial) {
+                await tx.transaction.update({
+                    where: { id: existingInitial.id },
+                    data: {
+                        amountTotal: totalAmount,
+                        platformFee,
+                        professionalPayout,
+                        status: txStatus,
+                        provider: 'MERCADOPAGO',
+                        gatewayPaymentId: mpPaymentIdStr,
+                        moneyReleaseDate: mpDetails.moneyReleaseDate,
+                        moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                        mpProcessingFee: mpDetails.mpProcessingFee,
+                        mpTaxWithholding: mpDetails.mpTaxWithholding,
+                        mpSyncedAt: syncedAt,
+                    },
+                })
+            } else {
+                await tx.transaction.create({
+                    data: {
+                        appointmentId,
+                        type: 'INITIAL',
+                        amountTotal: totalAmount,
+                        platformFee,
+                        professionalPayout,
+                        status: txStatus,
+                        provider: 'MERCADOPAGO',
+                        gatewayPaymentId: mpPaymentIdStr,
+                        moneyReleaseDate: mpDetails.moneyReleaseDate,
+                        moneyReleaseStatus: mpDetails.moneyReleaseStatus,
+                        mpProcessingFee: mpDetails.mpProcessingFee,
+                        mpTaxWithholding: mpDetails.mpTaxWithholding,
+                        mpSyncedAt: syncedAt,
+                    },
+                })
+            }
+
+            await tx.appointment.updateMany({
                 where: {
                     id: appointmentId,
                     status: 'PENDING_PAYMENT',
@@ -449,44 +627,71 @@ export async function reconcileMercadoPagoPayment(
                 data: {
                     status: nextAppointmentStatus,
                 },
-            }),
-        ])
-    } else if (mpStatus === 'rejected' || mpStatus === 'cancelled') {
-        await prisma.transaction.updateMany({
-            where: {
-                appointmentId,
-                status: 'PENDING',
-            },
-            data: {
-                status: 'FAILED',
-                gatewayPaymentId: String(payment.id),
-            },
+            })
         })
-    } else if (mpStatus === 'refunded' || mpStatus === 'charged_back') {
-        await prisma.$transaction([
-            prisma.transaction.updateMany({
-                where: { appointmentId },
-                data: {
-                    status: 'REFUNDED',
-                    gatewayPaymentId: String(payment.id),
-                },
-            }),
-            prisma.appointment.updateMany({
+    } else if (mpStatus === 'rejected' || mpStatus === 'cancelled') {
+        if (paymentType === 'EXTENSION') {
+            await prisma.$transaction([
+                prisma.transaction.updateMany({
+                    where: extensionTxIdHint
+                        ? { id: extensionTxIdHint, status: 'PENDING' }
+                        : { appointmentId, type: 'EXTENSION', status: 'PENDING' },
+                    data: {
+                        status: 'FAILED',
+                        gatewayPaymentId: mpPaymentIdStr,
+                    },
+                }),
+                prisma.appointment.update({
+                    where: { id: appointmentId },
+                    data: { extensionPendingUntil: null },
+                }),
+            ])
+        } else {
+            await prisma.transaction.updateMany({
                 where: {
-                    id: appointmentId,
-                    status: { in: ['PENDING_PAYMENT', 'SEARCHING', 'ACCEPTED'] },
+                    appointmentId,
+                    type: 'INITIAL',
+                    status: 'PENDING',
                 },
                 data: {
-                    status: 'CANCELLED',
-                    endedAt: new Date(),
+                    status: 'FAILED',
+                    gatewayPaymentId: mpPaymentIdStr,
                 },
-            }),
-        ])
+            })
+        }
+    } else if (mpStatus === 'refunded' || mpStatus === 'charged_back') {
+        if (paymentType === 'EXTENSION') {
+            await prisma.transaction.updateMany({
+                where: { gatewayPaymentId: mpPaymentIdStr },
+                data: { status: 'REFUNDED' },
+            })
+        } else {
+            await prisma.$transaction([
+                prisma.transaction.updateMany({
+                    where: { appointmentId, type: 'INITIAL' },
+                    data: {
+                        status: 'REFUNDED',
+                        gatewayPaymentId: mpPaymentIdStr,
+                    },
+                }),
+                prisma.appointment.updateMany({
+                    where: {
+                        id: appointmentId,
+                        status: { in: ['PENDING_PAYMENT', 'SEARCHING', 'ACCEPTED'] },
+                    },
+                    data: {
+                        status: 'CANCELLED',
+                        endedAt: new Date(),
+                    },
+                }),
+            ])
+        }
     }
 
     return {
         ok: true,
         appointmentId,
         mpStatus,
+        paymentType,
     }
 }

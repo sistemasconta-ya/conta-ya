@@ -2,6 +2,7 @@ import { auth } from '@clerk/nextjs/server'
 import { AccessToken } from 'livekit-server-sdk'
 import { NextResponse } from 'next/server'
 import { createLiveKitRoomServiceClient, getLiveKitRoomName } from '@/lib/livekit'
+import { getAppointmentEffectiveEndsAt, isAppointmentWithinActiveWindow } from '@/lib/pricing'
 import { prisma } from '@/lib/prisma'
 
 export const runtime = 'nodejs'
@@ -46,7 +47,10 @@ export async function POST(
                 professionalId: true,
                 status: true,
                 startedAt: true,
+                endsAt: true,
                 durationMinutes: true,
+                extensionCount: true,
+                extensionPendingUntil: true,
             },
         })
 
@@ -66,12 +70,11 @@ export async function POST(
             return NextResponse.json({ error: 'No tienes acceso a esta videollamada' }, { status: 404 })
         }
 
-        const endsAt = appointment.startedAt.getTime() + appointment.durationMinutes * 60_000
-        if (Date.now() >= endsAt) {
+        if (!isAppointmentWithinActiveWindow(appointment)) {
             const endedAt = new Date()
             const result = await prisma.appointment.updateMany({
                 where: { id, status: 'IN_PROGRESS' },
-                data: { status: 'COMPLETED', endedAt },
+                data: { status: 'COMPLETED', endedAt, extensionPendingUntil: null },
             })
 
             if (result.count > 0) {
@@ -88,6 +91,7 @@ export async function POST(
             )
         }
 
+        const effectiveEndsAt = getAppointmentEffectiveEndsAt(appointment)
         const roomName = getLiveKitRoomName(id)
         const participantRole = isProfessional ? 'PROFESSIONAL' : 'PATIENT'
         const participantIdentity = `${profile.id}-${participantRole}`
@@ -113,6 +117,9 @@ export async function POST(
                 serverUrl,
                 token: await token.toJwt(),
                 startedAt: appointment.startedAt,
+                endsAt: effectiveEndsAt,
+                extensionCount: appointment.extensionCount,
+                extensionPendingUntil: appointment.extensionPendingUntil,
                 identity: participantIdentity,
                 role: participantRole,
             },

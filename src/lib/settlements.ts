@@ -10,6 +10,7 @@ import {
 export interface AdminSettlementItem {
     id: string
     appointmentId: string
+    type: 'INITIAL' | 'EXTENSION'
     mpPaymentId: string | null
     createdAt: string
     status: 'PENDING' | 'ESCROW' | 'RELEASED' | 'REFUNDED' | 'FAILED'
@@ -197,6 +198,7 @@ export async function getAdminSettlements(options?: {
         settlements.push({
             id: tx.id,
             appointmentId: tx.appointmentId,
+            type: tx.type,
             mpPaymentId: isNumericMpPayment ? tx.gatewayPaymentId : null,
             createdAt: tx.createdAt.toISOString(),
             status,

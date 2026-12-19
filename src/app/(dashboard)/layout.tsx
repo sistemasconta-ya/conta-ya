@@ -22,11 +22,12 @@ export default async function AuthenticatedAppLayout({
         activeCallId = watch.activeCallId
 
         const targetCallId = watch.activeCallId || watch.incomingCall?.id || null
-        if (
-            targetCallId &&
-            currentPathname &&
-            !currentPathname.startsWith(`/call/${targetCallId}`)
-        ) {
+        const isInsideActiveCallOrExtensionPopup =
+            Boolean(targetCallId) &&
+            (currentPathname.startsWith(`/call/${targetCallId}`) ||
+                currentPathname === `/call/${targetCallId}/extension-complete`)
+
+        if (targetCallId && currentPathname && !isInsideActiveCallOrExtensionPopup) {
             redirect(`/call/${targetCallId}`)
         }
     }

@@ -1,6 +1,7 @@
 import 'server-only'
 import { prisma } from '@/lib/prisma'
 import { createLiveKitRoomServiceClient, getLiveKitRoomName } from '@/lib/livekit'
+import { isAppointmentWithinActiveWindow } from '@/lib/pricing'
 
 export interface ActiveCallWatchResult {
     activeCallId: string | null
@@ -26,30 +27,29 @@ export async function getActiveCallOrIncomingForProfile(
         select: {
             id: true,
             startedAt: true,
+            endsAt: true,
             durationMinutes: true,
+            extensionPendingUntil: true,
         },
         orderBy: { startedAt: 'desc' },
     })
 
     for (const appt of inProgressAppointments) {
-        if (appt.startedAt) {
-            const endsAt = appt.startedAt.getTime() + appt.durationMinutes * 60_000
-            if (Date.now() >= endsAt) {
-                const updated = await prisma.appointment.updateMany({
-                    where: { id: appt.id, status: 'IN_PROGRESS' },
-                    data: { status: 'COMPLETED', endedAt: new Date() },
-                })
-                if (updated.count > 0) {
-                    try {
-                        await createLiveKitRoomServiceClient()?.deleteRoom(
-                            getLiveKitRoomName(appt.id)
-                        )
-                    } catch (error) {
-                        console.error('Error cerrando sala LiveKit vencida en guard:', error)
-                    }
+        if (appt.startedAt && !isAppointmentWithinActiveWindow(appt)) {
+            const updated = await prisma.appointment.updateMany({
+                where: { id: appt.id, status: 'IN_PROGRESS' },
+                data: { status: 'COMPLETED', endedAt: new Date(), extensionPendingUntil: null },
+            })
+            if (updated.count > 0) {
+                try {
+                    await createLiveKitRoomServiceClient()?.deleteRoom(
+                        getLiveKitRoomName(appt.id)
+                    )
+                } catch (error) {
+                    console.error('Error cerrando sala LiveKit vencida en guard:', error)
                 }
-                continue
             }
+            continue
         }
 
         return {
@@ -73,8 +73,8 @@ export async function getActiveCallOrIncomingForProfile(
                 professionalId: profileId,
                 patientId: { not: profileId },
                 status: { in: ['ACCEPTED', 'SEARCHING'] },
-                transaction: {
-                    is: {
+                transactions: {
+                    some: {
                         status: { in: ['ESCROW', 'RELEASED'] },
                     },
                 },
